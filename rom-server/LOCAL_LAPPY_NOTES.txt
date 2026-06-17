@@ -1,0 +1,34 @@
+# ROM server — provenance
+
+This code was copied from `aaron@192.168.0.33:/home/aaron/slothos-roms/` on
+2026-06-17. The Lappy original is the live copy — this Rog mirror is for
+editing/review only. Deploy by pushing back to Lappy (or via git, if you
+re-init the repo here).
+
+## Live server
+- Host: 192.168.0.33
+- Port: 8444
+- Process: `/home/aaron/slothos-roms/.venv/bin/python3 -m uvicorn server:app --host 0.0.0.0 --port 8444 --no-access-log`
+- systemd unit: `slothos-roms.service` (managed on Lappy)
+
+## What it serves
+- `GET /` — catalog HTML
+- `GET /api/catalog` — JSON of all scanned ROMs
+- `GET /rom/{system}/{filename}` — ROM bytes (streamed from `/mnt/seagate/ROMs/<system>/`)
+- `GET /play/<system>/<filename>` — EmulatorJS web player (NOT for the RG35XX H)
+- Box art via `boxart.py` (pulls from screenscraper / local cache)
+
+## ROM library on Lappy
+- Path: `/mnt/seagate/ROMs/`
+- 17.8 GB / 1918 ROMs across arcade, gba, n64, nes, psx, snes
+- Mounted from the Seagate (NTFS, `/dev/sda1`)
+
+## To run locally on Rog (for dev)
+```bash
+cd rom-server/
+python -m venv .venv
+.venv/Scripts/python -m pip install -r requirements.txt
+.venv/Scripts/python -m uvicorn server:app --port 8444
+```
+Note: the server expects `/mnt/seagate/ROMs/` to exist; edit `config.yaml`
+to point at a Windows-side ROMs dir if you want to test without the Seagate.

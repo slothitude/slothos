@@ -1,0 +1,39 @@
+# Build artifacts — provenance
+
+Scripts/manifests copied from `aaron@192.168.0.209:/home/aaron/slothos/` on
+2026-06-17. The 53 GB image (`slothos-v0.2.img`) and its 29 GB gzip live on
+Ryan — NOT copied here (Rog only has ~41 GB free on C:).
+
+## What's on Ryan (NOT here)
+- `slothos-dev-v0.1.img` — 53 GB (earlier dev image)
+- `slothos-v0.2.img` — 53 GB (current release image)
+- `slothos-v0.2.img.gz` — 29 GB (sha256: 58b25d5bc68bed509254c0ca6c5df8ccfdae42f6334c9006a0d0be6b0710d982)
+- `slothos-v0.2.img.gz.sha256`
+- `ui/` — built Godot export (the version baked into the v0.2 image)
+- `assets/` — logos, boot screens
+
+## What's also on Ryan (CFW debugging, NOT copied)
+- `~/rocknix-flash/` — stock Anbernic backup + ROCKNIX images
+- `~/knulli-flash/` — Knulli image
+See `../docs/boot-handoff.md` for why these exist.
+
+## Flashing from Ryan (when you have a card in Ryan's SD slot)
+```bash
+ssh aaron@192.168.0.209
+cd ~/slothos
+sudo bash flash-v0.2.sh /dev/mmcblk0
+```
+The script does the FAT32 pre-format + dd + verification. See
+`BUILD-MANIFEST-v0.2.md` for the full procedure.
+
+## Flashing from Rog
+Pull the image first (29 GB, takes a while):
+```bash
+scp aaron@192.168.0.209:/home/aaron/slothos/slothos-v0.2.img.gz C:/Users/aaron/slothos/build/
+```
+Then use `balenaEtcher` or `Rufus` to flash to a microSD card. NOTE: the UHS-I
+FAT32 pre-format step in `flash-v0.2.sh` is mandatory — without it, even stock
+images don't boot on this device. A Windows equivalent script needs to:
+1. FAT32-format the card (e.g. `format /FS:FAT32 /Q X:`)
+2. Write the image with dd-equivalent (balenaEtcher handles this)
+3. Verify boot0 at sector 16 reads `eGON.BT0`
