@@ -7,9 +7,6 @@ emujs_v3_bundle_dir: /opt/slothos-roms/emujs-3.1.5
 cores_config: cores.yaml
 host: 0.0.0.0
 port: 8444
-# Phase 3.3 semantic search — Ollama on Lappy
-ollama_url: http://localhost:11434
-embed_model: nomic-embed-text
 # Phase 3.1 self-hosted netplay server (EmulatorJS/EmulatorJS-netplay main branch, Node.js)
 netplay:
   url: "http://192.168.0.33:8445"

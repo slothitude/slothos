@@ -54,8 +54,6 @@ EMUJS_DIR = Path(CFG["emujs_bundle_dir"])
 EMUJS_V3_DIR = Path(CFG.get("emujs_v3_bundle_dir", "/opt/slothos-roms/emujs-3.1.5"))
 NETPLAY_URL = CFG.get("netplay", {}).get("url", "")
 CORES_PATH = HERE / CFG.get("cores_config", "cores.yaml")
-OLLAMA_URL = CFG.get("ollama_url", "http://localhost:11434")
-EMBED_MODEL = CFG.get("embed_model", "nomic-embed-text")
 
 with CORES_PATH.open("r", encoding="utf-8") as fh:
     CORES = yaml.safe_load(fh)
@@ -65,7 +63,7 @@ for p in (ROMS_DIR, DB_PATH.parent, BOXART_DIR, SAVES_DIR):
     p.mkdir(parents=True, exist_ok=True)
 
 import scanner as scanner_mod  # noqa: E402
-import embeddings as embeddings_mod  # noqa: E402
+import search as search_mod  # noqa: E402
 
 HTTP_CLIENT: Optional[httpx.AsyncClient] = None
 
@@ -178,26 +176,12 @@ async def health():
 
 
 @app.post("/api/scan")
-async def api_scan(embed: bool = False):
-    """Re-scan ROM directory and rebuild catalog.
-
-    Pass embed=true to also embed any new titles via Ollama after the scan.
-    Embedding is slow (~30 min first time) — off by default.
-    """
-    # run blocking scan in threadpool
+async def api_scan():
+    """Re-scan ROM directory and rebuild catalog. FTS5 stays in sync via triggers."""
     result = await asyncio.to_thread(
         scanner_mod.scan, ROMS_DIR, DB_PATH, CORES_PATH
     )
     _invalidate_catalog_cache()
-    if embed:
-        emb, skipped = await asyncio.to_thread(
-            embeddings_mod.embed_all_missing,
-            DB_PATH,
-            ollama_url=OLLAMA_URL,
-            model=EMBED_MODEL,
-        )
-        result["embedded"] = emb
-        result["embedded_skipped"] = skipped
     return result
 
 
@@ -271,10 +255,10 @@ async def api_catalog_db():
 
 @app.post("/api/search")
 async def api_search(payload: dict):
-    """Semantic nearest-neighbour over ROM titles.
+    """BM25 search over ROM titles (+ descriptions when backfilled).
 
     Body: {"query": str, "system": Optional[str], "limit": int=20}.
-    Returns 503 if Ollama is unreachable.
+    Runs entirely inside SQLite FTS5 — no external service dependency.
     """
     query = (payload or {}).get("query", "").strip()
     if not query:
@@ -289,40 +273,11 @@ async def api_search(payload: dict):
         limit = 20
 
     t0 = time.perf_counter()
-    try:
-        qvec = await asyncio.to_thread(
-            embeddings_mod.embed, query, OLLAMA_URL, EMBED_MODEL
-        )
-    except Exception as exc:  # noqa: BLE001
-        raise HTTPException(503, f"Embedding failed: {exc}")
     items = await asyncio.to_thread(
-        lambda: embeddings_mod.cosine_search(
-            DB_PATH, qvec, system=system, limit=limit
-        )
+        lambda: search_mod.bm25_search(DB_PATH, query, system=system, limit=limit)
     )
     took_ms = int((time.perf_counter() - t0) * 1000)
     return {"items": items, "took_ms": took_ms}
-
-
-@app.post("/api/embed")
-async def api_embed():
-    """Trigger synchronous embed_all_missing. Blocks ~30 min first time."""
-    embedded, skipped = await asyncio.to_thread(
-        embeddings_mod.embed_all_missing,
-        DB_PATH,
-        ollama_url=OLLAMA_URL,
-        model=EMBED_MODEL,
-    )
-    return {"embedded": embedded, "skipped": skipped}
-
-
-@app.get("/api/embed/status")
-async def api_embed_status():
-    conn = db_conn()
-    total = conn.execute("SELECT COUNT(*) FROM roms").fetchone()[0]
-    done = conn.execute("SELECT COUNT(*) FROM rom_embeddings").fetchone()[0]
-    conn.close()
-    return {"total": total, "embedded": done, "missing": max(0, total - done)}
 
 
 def _row_to_dict(row: sqlite3.Row) -> dict:

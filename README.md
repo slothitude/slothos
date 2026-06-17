@@ -31,8 +31,7 @@ ROMs from the Lappy ROM server, and launches native emulators.
 - **Lappy `:8444`**: ROM catalog + download server for the device. Serves box art,
   catalog JSON, ROM bytes. Also serves EmulatorJS play pages for non-device clients
   (Rog browser, phone).
-- **Phase 3.2 (WIP)**: Godot kiosk on device browses Lappy catalog, downloads ROM,
-  hands off to native emulator.
+- **Phase 3.4 (done, supersedes 3.3 search)**: BM25-only search via SQLite FTS5 — Ollama dependency removed. `/api/search` works with Ollama stopped.
 
 ## Useful commands
 
