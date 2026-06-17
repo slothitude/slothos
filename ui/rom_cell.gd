@@ -52,6 +52,11 @@ static func build_cell(parent: GridContainer, cell_index: int) -> PanelContainer
 	aspect.ratio = 0.75  # 3:4 portrait box art
 	aspect.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	aspect.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	# Floor on both dimensions so the layout engine has something to anchor to
+	# when the parent VBox has no other height constraints. Without this, on
+	# Godot 4.5 the ARC can collapse to 0×0 (no TextureRect minimum size to
+	# propagate up) and the painted texture is invisible.
+	aspect.custom_minimum_size = Vector2(140, 180)
 	vbox.add_child(aspect)
 
 	var tex := TextureRect.new()
