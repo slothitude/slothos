@@ -15,6 +15,10 @@ extends Control
 
 const LOG_PREFIX := "slothos-search:"
 
+# Explicit preload — Godot 4.5's class_name global resolution is flaky; doing
+# this explicitly is portable across 4.5 and 4.6.
+const RomCell = preload("res://rom_cell.gd")
+
 const KB_ROWS := [["Q","W","E","R","T","Y","U","I","O","P"],
 				  ["A","S","D","F","G","H","J","K","L","⌫"],
 				  ["Z","X","C","V","B","N","M",".","_","↵"]]

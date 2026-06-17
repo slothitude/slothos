@@ -11,6 +11,10 @@ extends Control
 
 const LOG_PREFIX := "slothos-lib:"
 
+# Explicit preload — Godot 4.5's class_name global resolution is flaky; doing
+# this explicitly is portable across 4.5 and 4.6.
+const RomCell = preload("res://rom_cell.gd")
+
 const SYSTEM_TABS := ["all", "arcade", "gba", "nes", "snes", "n64", "psx"]
 
 # Special pseudo-tabs appended after the system tabs.
@@ -1007,50 +1011,31 @@ func _check_pending_save_upload() -> void:
 
 
 func _start_save_upload(device_id: String, rom_id: int, upload_path: String) -> void:
-	var f := FileAccess.open(upload_path, FileAccess.READ)
-	if f == null:
-		push_warning(LOG_PREFIX, " could not reopen save for upload: ", upload_path)
-		_delete_last_launch()
-		return
-	var body := f.get_buffer(SAVE_UPLOAD_MAX_BYTES + 1)
-	f.close()
-	if body.size() > SAVE_UPLOAD_MAX_BYTES:
-		push_warning(LOG_PREFIX, " save grew past cap during upload (", body.size(), ") — skipping")
+	# Save upload requires Godot 4.6+ — HTTPRequest.request() gained
+	# PackedByteArray body support in 4.6. Device currently on 4.5, so
+	# this path no-ops there until the device godot binary is upgraded.
+	# Cloud save DOWNLOAD still works on 4.5 (response body is bytes).
+	#
+	# The 4.6+-only upload code lives in res://save_upload.gd, which we
+	# load lazily here — that file's PackedByteArray body usage would
+	# break parse-time on 4.5 if it were a static preload.
+	var ver := Engine.get_version_info()
+	if ver.major < 4 or (ver.major == 4 and ver.minor < 6):
+		print(LOG_PREFIX, " save upload requires Godot 4.6+ (have ", ver.string,
+			") — skipping; marker deleted. Cloud save download still works.")
 		_delete_last_launch()
 		return
 	if _save_upload_request != null:
 		_save_upload_request.queue_free()
 		_save_upload_request = null
-	var req := HTTPRequest.new()
-	req.use_threads = true
-	add_child(req)
-	_save_upload_request = req
-	# We use a multipart/form-data PUT because the server expects UploadFile
-	# (FastAPI File(...)) under the form field "file".
-	var boundary := "----slothos-boundary-%d" % Time.get_ticks_msec()
-	var mime := "application/octet-stream"
-	var body_buf := PackedByteArray()
-	var enc := func(s: String) -> PackedByteArray: return s.to_utf8_buffer()
-	body_buf.append_array(enc("--%s\r\n" % boundary))
-	body_buf.append_array(enc(
-		"Content-Disposition: form-data; name=\"file\"; filename=\"save\"\r\n"
-	))
-	body_buf.append_array(enc("Content-Type: %s\r\n\r\n" % mime))
-	body_buf.append_array(body)
-	body_buf.append_array(enc("\r\n--%s--\r\n" % boundary))
-	var headers := PackedStringArray([
-		"Content-Type: multipart/form-data; boundary=%s" % boundary,
-		"Content-Length: %d" % body_buf.size(),
-	])
-	req.request_completed.connect(_on_save_uploaded)
-	var url := "%s/api/saves/%s/%d" % [_server_url, device_id.uri_encode(), rom_id]
-	print(LOG_PREFIX, " PUT save upload ", url, " (", body.size(), " bytes from ", upload_path, ")")
-	var err := req.request(url, headers, HTTPClient.METHOD_PUT, body_buf)
-	if err != OK:
-		push_warning(LOG_PREFIX, " save upload request err ", err)
-		req.queue_free()
-		_save_upload_request = null
+	var SaveUpload := load("res://save_upload.gd")
+	_save_upload_request = SaveUpload.upload(
+		_server_url, device_id, rom_id, upload_path, SAVE_UPLOAD_MAX_BYTES, self
+	)
+	if _save_upload_request == null:
 		_delete_last_launch()
+		return
+	_save_upload_request.request_completed.connect(_on_save_uploaded)
 
 
 func _on_save_uploaded(result: int, code: int, _headers: PackedStringArray, _body: PackedByteArray) -> void:
