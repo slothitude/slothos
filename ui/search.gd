@@ -169,19 +169,19 @@ func _arm_auto_search() -> void:
 
 func _input(event: InputEvent) -> void:
 	if event.is_action_pressed("ui_cancel"):
-		get_viewport().set_input_as_handled()
+		_mark_input_handled()
 		_back_to_library()
 		return
 	if _focus_in_kb:
 		if event.is_action_pressed("ui_left"):
 			_move_kb(-1)
-			get_viewport().set_input_as_handled()
+			_mark_input_handled()
 		elif event.is_action_pressed("ui_right"):
 			_move_kb(1)
-			get_viewport().set_input_as_handled()
+			_mark_input_handled()
 		elif event.is_action_pressed("ui_up"):
 			_move_kb(-10)
-			get_viewport().set_input_as_handled()
+			_mark_input_handled()
 		elif event.is_action_pressed("ui_down"):
 			if _kb_index / 10 >= 2:
 				_focus_in_kb = false
@@ -189,31 +189,40 @@ func _input(event: InputEvent) -> void:
 				_update_focus_visual()
 			else:
 				_move_kb(10)
-			get_viewport().set_input_as_handled()
+			_mark_input_handled()
 		elif event.is_action_pressed("ui_accept"):
 			var lbl := _kb_buttons[_kb_index].text
 			_apply_key(lbl)
-			get_viewport().set_input_as_handled()
+			_mark_input_handled()
 	else:
 		if event.is_action_pressed("ui_left"):
 			_move_cell(-1, 0)
-			get_viewport().set_input_as_handled()
+			_mark_input_handled()
 		elif event.is_action_pressed("ui_right"):
 			_move_cell(1, 0)
-			get_viewport().set_input_as_handled()
+			_mark_input_handled()
 		elif event.is_action_pressed("ui_up"):
 			if _cell_index < GRID_COLUMNS:
 				_focus_in_kb = true
 				_update_focus_visual()
 			else:
 				_move_cell(0, -1)
-			get_viewport().set_input_as_handled()
+			_mark_input_handled()
 		elif event.is_action_pressed("ui_down"):
 			_move_cell(0, 1)
-			get_viewport().set_input_as_handled()
+			_mark_input_handled()
 		elif event.is_action_pressed("ui_accept"):
 			_activate_cell(_cell_index)
-			get_viewport().set_input_as_handled()
+			_mark_input_handled()
+
+
+# Null-safe wrapper — get_viewport() can return null if input arrives during
+# a scene transition (change_scene_to_file or quit), in which case the node
+# has already been detached from the tree.
+func _mark_input_handled() -> void:
+	var vp := get_viewport()
+	if vp != null:
+		vp.set_input_as_handled()
 
 
 func _process(delta: float) -> void:

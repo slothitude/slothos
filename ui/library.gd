@@ -533,7 +533,11 @@ func _on_boxart_completed(result: int, code: int, _headers: PackedStringArray, b
 	var cache_key: String = req.get_meta("cache_key", "")
 	var title_at_request: String = req.get_meta("title_at_request", "")
 	_finish_boxart_request(req)
+	# DIAGNOSTIC (temporary): trace each completion through to paint.
+	print(LOG_PREFIX, " boxart completed cell=", cell_idx, " key=", cache_key,
+		" result=", result, " code=", code, " bytes=", body.size())
 	if result != HTTPRequest.RESULT_SUCCESS or code != 200:
+		print(LOG_PREFIX, " boxart SKIP reason=request_failed")
 		return
 	var img := Image.new()
 	if img.load_png_from_buffer(body) != OK:
@@ -543,16 +547,23 @@ func _on_boxart_completed(result: int, code: int, _headers: PackedStringArray, b
 	_boxart_cache[cache_key] = tex
 	# Stale check: only paint if the cell still shows the same row.
 	if cell_idx < 0 or cell_idx >= _items_slice_size():
+		print(LOG_PREFIX, " boxart SKIP cell=", cell_idx, " out of slice size=", _items_slice_size())
 		return  # page flipped; texture is cached for next time.
 	var abs_idx := _offset + cell_idx
 	if abs_idx >= _items.size():
+		print(LOG_PREFIX, " boxart SKIP abs=", abs_idx, " >= items=", _items.size())
 		return
 	var current_title := String(_items[abs_idx].get("title", ""))
 	if current_title != title_at_request:
+		print(LOG_PREFIX, " boxart SKIP title mismatch: '", title_at_request, "' vs '", current_title, "'")
 		return  # row at this slot changed; don't paint wrong art.
 	# Cell-still-visible check (RomCell.clear_cell sets visible=false).
 	if cell_idx < _cells.size() and _cells[cell_idx].visible:
+		var cell_size := _cells[cell_idx].size
+		print(LOG_PREFIX, " boxart PAINT cell=", cell_idx, " cell_size=", cell_size, " tex_size=", tex.get_size())
 		RomCell.set_boxart(_cells[cell_idx], tex)
+	else:
+		print(LOG_PREFIX, " boxart SKIP cell not visible or out of range (cells=", _cells.size(), ")")
 
 
 # Remove req from inflight list, free it, then drain the queue if slots are open.
@@ -572,52 +583,61 @@ func _drain_boxart_queue() -> void:
 
 func _input(event: InputEvent) -> void:
 	if event.is_action_pressed("ui_cancel"):
-		get_viewport().set_input_as_handled()
+		_mark_input_handled()
 		get_tree().change_scene_to_file("res://main.tscn")
 		return
 	if event.is_action_pressed("ui_page_down"):
 		_next_page()
-		get_viewport().set_input_as_handled()
+		_mark_input_handled()
 		return
 	if event.is_action_pressed("ui_page_up"):
 		_prev_page()
-		get_viewport().set_input_as_handled()
+		_mark_input_handled()
 		return
 	if _focus_in_tabs:
 		if event.is_action_pressed("ui_left"):
 			_move_tab(-1)
-			get_viewport().set_input_as_handled()
+			_mark_input_handled()
 		elif event.is_action_pressed("ui_right"):
 			_move_tab(1)
-			get_viewport().set_input_as_handled()
+			_mark_input_handled()
 		elif event.is_action_pressed("ui_down"):
 			_focus_in_tabs = false
 			_cell_index = 0
 			_update_focus_visual()
-			get_viewport().set_input_as_handled()
+			_mark_input_handled()
 		elif event.is_action_pressed("ui_accept"):
 			_on_tab_selected(_tab_index)
-			get_viewport().set_input_as_handled()
+			_mark_input_handled()
 	else:
 		if event.is_action_pressed("ui_left"):
 			_move_cell(-1, 0)
-			get_viewport().set_input_as_handled()
+			_mark_input_handled()
 		elif event.is_action_pressed("ui_right"):
 			_move_cell(1, 0)
-			get_viewport().set_input_as_handled()
+			_mark_input_handled()
 		elif event.is_action_pressed("ui_up"):
 			_move_cell(0, -1)
-			get_viewport().set_input_as_handled()
+			_mark_input_handled()
 		elif event.is_action_pressed("ui_down"):
 			if _cell_index < GRID_COLUMNS:
 				_focus_in_tabs = true
 				_update_focus_visual()
 			else:
 				_move_cell(0, 1)
-			get_viewport().set_input_as_handled()
+			_mark_input_handled()
 		elif event.is_action_pressed("ui_accept"):
 			_activate_cell(_cell_index)
-			get_viewport().set_input_as_handled()
+			_mark_input_handled()
+
+
+# Null-safe wrapper — get_viewport() can return null if input arrives during
+# a scene transition (change_scene_to_file or quit), in which case the node
+# has already been detached from the tree.
+func _mark_input_handled() -> void:
+	var vp := get_viewport()
+	if vp != null:
+		vp.set_input_as_handled()
 
 
 func _process(_delta: float) -> void:

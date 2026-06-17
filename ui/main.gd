@@ -66,17 +66,27 @@ func _input(event: InputEvent) -> void:
 		print(LOG_PREFIX, " IN ", event.get_class(), idx_str, pressed_str, " as_text=", event.as_text())
 
 	if event.is_action_pressed("ui_down"):
+		_mark_input_handled()
 		_focus(_idx + 1, true)
-		get_viewport().set_input_as_handled()
 	elif event.is_action_pressed("ui_up"):
+		_mark_input_handled()
 		_focus(_idx - 1, true)
-		get_viewport().set_input_as_handled()
 	elif event.is_action_pressed("ui_accept"):
+		_mark_input_handled()
 		_activate()
-		get_viewport().set_input_as_handled()
 	elif event.is_action_pressed("ui_cancel"):
+		_mark_input_handled()
 		print(LOG_PREFIX, " cancel -> quitting to stock UI")
 		get_tree().quit(0)
+
+
+# Null-safe wrapper — get_viewport() can return null if input arrives during
+# a scene transition (change_scene_to_file or quit), in which case the node
+# has already been detached from the tree.
+func _mark_input_handled() -> void:
+	var vp := get_viewport()
+	if vp != null:
+		vp.set_input_as_handled()
 
 
 func _activate() -> void:
