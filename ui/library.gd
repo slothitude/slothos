@@ -1,14 +1,16 @@
 extends Control
-## SlothOS Phase 3.3 — ROM Library (offline-first) + Semantic Search.
+## SlothOS Phase 3.5 — ROM Library (browse-only, offline-first).
 ##
 ## Browse path reads from user://catalog.json (cached snapshot fetched from
 ## /api/catalog.json). Polls HEAD on open for cheap invalidation; a manual
-## Refresh button forces a full re-fetch. Search path POSTs to /api/search
-## (server-side embedding nearest-neighbour over titles).
+## Refresh button forces a full re-fetch. The ⌕ tab hands off to the dedicated
+## search scene (search.tscn); search.gd owns the query UI + /api/search call.
+##
+## Layout is responsive: 640×480 (RG35XX H, gamepad-only) gets 3 columns; larger
+## viewports (Rog Ally / desktop, ≥800 px wide) get 6 columns and bigger cells.
 
 const LOG_PREFIX := "slothos-lib:"
 
-const PAGE_SIZE := 9
 const SYSTEM_TABS := ["all", "arcade", "gba", "nes", "snes", "n64", "psx"]
 
 # Special pseudo-tabs appended after the system tabs.
@@ -27,15 +29,16 @@ const CORE_NAMES := {
 
 const LAUNCH_SCRIPT_PATH := "/tmp/slothos-launch-game.sh"
 
-# Slot-wheel alphabet for search input.
-const SEARCH_ALPHABET := " abcdefghijklmnopqrstuvwxyz0123456789"
-const SEARCH_SLOT_COUNT := 8
+const PAGE_ROWS := 3   # rows visible per page; columns scale with viewport
 
 @onready var system_tabs: HBoxContainer = $SystemTabs
 @onready var grid: GridContainer = $Grid
 @onready var page_header: Label = $PageHeader
+@onready var detail_panel: PanelContainer = $DetailPanel
+@onready var detail_label: Label = $DetailPanel/DetailLabel
 @onready var download_bar: ProgressBar = $DownloadBar
 @onready var download_label: Label = $DownloadLabel
+@onready var footer: Label = $Footer
 
 var _server_url: String = ""
 var _roms_dir_template: String = ""
@@ -54,7 +57,7 @@ var _cells: Array[PanelContainer] = []
 var _cell_index: int = 0
 
 # Catalog cache (in-memory) — loaded from user://catalog.json.
-# Each item: {id,title,system,filename,file_ext,file_size,boxart_status}
+# Each item: {id,title,system,filename,file_ext,file_size,boxart_status,description}
 var _catalog: Array = []
 var _catalog_loaded: bool = false
 
@@ -64,31 +67,27 @@ var _total: int = 0
 var _offset: int = 0
 var _system_filter: String = ""      # "" = all
 
-# Search UI state.
-var _search_mode: bool = false
-var _search_slots: Array[String] = []   # current char per slot
-var _search_cursor: int = 0
-var _search_advance_held: bool = false
-var _search_advance_accum: float = 0.0
-
 var _boxart_cache: Dictionary = {}   # (system,title) -> ImageTexture
 var _boxart_request: HTTPRequest = null
 var _boxart_pending_cell: int = -1
 
 var _catalog_request: HTTPRequest = null
 var _catalog_head_request: HTTPRequest = null
-var _search_request: HTTPRequest = null
 var _download_request: HTTPRequest = null
 var _download_path: String = ""
 var _pending_rom: Dictionary = {}
 
+# Responsive state
+var _is_small_screen: bool = true
+var _grid_columns: int = 3
+var _page_size: int = 9
+
 
 func _ready() -> void:
 	_load_settings()
-	for i in SEARCH_SLOT_COUNT:
-		_search_slots.append(" ")
 	_build_tabs()
-	_build_cells()
+	_apply_responsive_layout()
+	get_viewport().size_changed.connect(_on_size_changed)
 	_load_catalog_from_cache()
 	if _catalog_loaded:
 		_apply_system_filter()
@@ -100,6 +99,51 @@ func _ready() -> void:
 	DisplayServer.window_set_mode(DisplayServer.WINDOW_MODE_FULLSCREEN)
 	set_process(true)
 
+
+# ─── Responsive layout ─────────────────────────────────────────────────────
+
+func _on_size_changed() -> void:
+	_apply_responsive_layout()
+	_refresh_page()
+
+
+func _apply_responsive_layout() -> void:
+	var sz := get_viewport().get_visible_rect().size
+	_is_small_screen = sz.x < 800
+	_grid_columns = 3 if _is_small_screen else 6
+	_page_size = _grid_columns * PAGE_ROWS
+	grid.columns = _grid_columns
+	_rebuild_cells_if_needed()
+
+	var tex_size := Vector2(140, 200) if _is_small_screen else Vector2(200, 280)
+	var f_title := 12 if _is_small_screen else 16
+	var f_size := 11 if _is_small_screen else 14
+	var f_desc := 10 if _is_small_screen else 12
+	for cell in _cells:
+		RomCell.apply_responsive(cell, tex_size, f_title, f_size, f_desc)
+
+	footer.text = "A:Play   B:Back   L/R:Page" if _is_small_screen else "Enter:Play   Esc:Back   PgUp/PgDn:Page"
+
+
+func _rebuild_cells_if_needed() -> void:
+	# Tear down and rebuild if page capacity changed (viewport resize across breakpoint).
+	if _cells.size() == _page_size:
+		return
+	for c in _cells:
+		if c != null and is_instance_valid(c):
+			c.get_parent().remove_child(c)
+			c.queue_free()
+	_cells.clear()
+	# Hook boxart via per-cell gui_input for mouse clicks.
+	for i in _page_size:
+		var cell := RomCell.build_cell(grid, i)
+		_cells.append(cell)
+		cell.gui_input.connect(_on_cell_gui_input.bind(i))
+	for cell in _cells:
+		RomCell.clear_cell(cell)
+
+
+# ─── Settings ──────────────────────────────────────────────────────────────
 
 func _load_settings() -> void:
 	var cfg := ConfigFile.new()
@@ -178,12 +222,6 @@ func _poll_catalog_head() -> void:
 		_catalog_head_request = HTTPRequest.new()
 		_catalog_head_request.use_threads = true
 		add_child(_catalog_head_request)
-		# Reuse a single connection for both GET and HEAD by checking method
-		# against completion handler via instance id.
-	# We can't read stored ETag easily without saving it; simplest: HEAD and if
-	# 200 with different Content-Length, re-fetch. Server returns 304 only when
-	# we send If-None-Match, which we skip here for simplicity (HEAD is cheap).
-	# Sending If-None-Match requires custom headers — supported via request().
 	var etag := _cached_etag()
 	var headers := PackedStringArray()
 	if etag != "":
@@ -235,7 +273,6 @@ func _fetch_catalog(force: bool) -> void:
 
 
 func _on_catalog_fetched(result: int, code: int, headers: PackedStringArray, _body: PackedByteArray) -> void:
-	# Extract ETag from response headers if present.
 	var etag := _header_value(headers, "etag")
 	if etag != "":
 		_save_cached_etag(etag)
@@ -247,7 +284,6 @@ func _on_catalog_fetched(result: int, code: int, headers: PackedStringArray, _bo
 		else:
 			print(LOG_PREFIX, " catalog refresh failed, using cached")
 		return
-	# Re-read what was written to disk.
 	var previous_count := _catalog.size()
 	_load_catalog_from_cache()
 	if not _catalog_loaded:
@@ -291,93 +327,23 @@ func _compare_catalog_by_title(a: Dictionary, b: Dictionary) -> bool:
 	return String(a.get("title", "")).to_lower() < String(b.get("title", "")).to_lower()
 
 
-func _build_cells() -> void:
-	for i in PAGE_SIZE:
-		var cell := PanelContainer.new()
-		var focus_sb := StyleBoxFlat.new()
-		focus_sb.bg_color = Color(0.10, 0.25, 0.40, 0.85)
-		focus_sb.border_color = Color(1, 0.85, 0.35, 1)
-		focus_sb.border_width_left = 3
-		focus_sb.border_width_top = 3
-		focus_sb.border_width_right = 3
-		focus_sb.border_width_bottom = 3
-		focus_sb.corner_radius_top_left = 6
-		focus_sb.corner_radius_top_right = 6
-		focus_sb.corner_radius_bottom_left = 6
-		focus_sb.corner_radius_bottom_right = 6
-		cell.add_theme_stylebox_override("panel", focus_sb)
-
-		var vbox := VBoxContainer.new()
-		vbox.alignment = BoxContainer.ALIGNMENT_CENTER
-		vbox.add_theme_constant_override("separation", 4)
-		cell.add_child(vbox)
-
-		var tex := TextureRect.new()
-		tex.custom_minimum_size = Vector2(140, 200)
-		tex.expand_mode = TextureRect.EXPAND_FIT_WIDTH_PROPORTIONAL
-		tex.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
-		vbox.add_child(tex)
-
-		var title := Label.new()
-		title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-		title.vertical_alignment = VERTICAL_ALIGNMENT_TOP
-		title.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-		title.custom_minimum_size = Vector2(0, 32)
-		title.add_theme_font_size_override("font_size", 12)
-		title.add_theme_color_override("font_color", Color(0.92, 0.95, 1, 1))
-		vbox.add_child(title)
-
-		var size_lbl := Label.new()
-		size_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-		size_lbl.add_theme_font_size_override("font_size", 11)
-		size_lbl.add_theme_color_override("font_color", Color(0.7, 0.85, 1, 0.6))
-		vbox.add_child(size_lbl)
-
-		grid.add_child(cell)
-		_cells.append(cell)
-		# Mouse: click anywhere on the cell to focus + activate.
-		cell.gui_input.connect(_on_cell_gui_input.bind(_cells.size() - 1))
-	_clear_cells()
-
-
-func _clear_cells() -> void:
-	for cell in _cells:
-		var vbox: VBoxContainer = cell.get_child(0)
-		var tex: TextureRect = vbox.get_child(0)
-		var title: Label = vbox.get_child(1)
-		var size: Label = vbox.get_child(2)
-		tex.texture = null
-		title.text = ""
-		size.text = ""
-		cell.visible = false
-
-
 # ─── Page render (in-memory slice) ─────────────────────────────────────────
 
 func _refresh_page() -> void:
-	_clear_cells()
-	if not _catalog_loaded and not _search_mode:
+	for cell in _cells:
+		RomCell.clear_cell(cell)
+	if not _catalog_loaded:
 		page_header.text = "No catalog — press ⟳ to sync"
-		return
-	if _search_mode:
-		# Search mode renders are driven by _render_search_results / slot UI.
 		return
 	if _items.is_empty():
 		page_header.text = "No ROMs" if _system_filter == "" else "No %s ROMs" % _system_filter.to_upper()
 		return
-	var page_end := mini(_offset + PAGE_SIZE, _total)
+	var page_end := mini(_offset + _page_size, _total)
 	for i in range(_offset, page_end):
 		var cell_idx := i - _offset
 		var row: Dictionary = _items[i]
 		var cell: PanelContainer = _cells[cell_idx]
-		var vbox: VBoxContainer = cell.get_child(0)
-		var tex: TextureRect = vbox.get_child(0)
-		var title: Label = vbox.get_child(1)
-		var size_label: Label = vbox.get_child(2)
-		title.text = String(row.get("title", ""))
-		size_label.text = _format_size(int(row.get("file_size", 0)))
-		cell.visible = true
-		tex.texture = null
+		RomCell.populate_cell(cell, row, not _is_small_screen)
 	_show_page_header()
 	_cell_index = 0
 	_focus_in_tabs = false
@@ -385,26 +351,15 @@ func _refresh_page() -> void:
 
 
 func _show_page_header() -> void:
-	var page_num := (_offset / PAGE_SIZE) + 1
-	var total_pages := maxi(1, ceili(float(_total) / float(PAGE_SIZE)))
+	var page_num := (_offset / _page_size) + 1
+	var total_pages := maxi(1, ceili(float(_total) / float(_page_size)))
 	var first := _offset + 1
 	var last := mini(_offset + _items_slice_size(), _total)
 	page_header.text = "Page %d/%d · Showing %d–%d of %d" % [page_num, total_pages, first, last, _total]
 
 
 func _items_slice_size() -> int:
-	# Number of items actually rendered on this page.
-	return mini(PAGE_SIZE, maxi(0, _total - _offset))
-
-
-func _format_size(bytes: int) -> String:
-	if bytes < 1024:
-		return "%d B" % bytes
-	if bytes < 1024 * 1024:
-		return "%.1f KB" % (bytes / 1024.0)
-	if bytes < 1024 * 1024 * 1024:
-		return "%.1f MB" % (bytes / 1024.0 / 1024.0)
-	return "%.2f GB" % (bytes / 1024.0 / 1024.0 / 1024.0)
+	return mini(_page_size, maxi(0, _total - _offset))
 
 
 # ─── Boxart lazy-load ──────────────────────────────────────────────────────
@@ -420,9 +375,9 @@ func _request_boxart_for(cell_index: int) -> void:
 	var title := String(row.get("title", ""))
 	var cache_key := "%s/%s" % [sys, title]
 	if _boxart_cache.has(cache_key):
-		_apply_boxart(cell_index, _boxart_cache[cache_key])
+		RomCell.set_boxart(_cells[cell_index], _boxart_cache[cache_key])
 		return
-	_apply_boxart(cell_index, null)  # blank until loaded
+	RomCell.set_boxart(_cells[cell_index], null)
 	if _boxart_request == null:
 		_boxart_request = HTTPRequest.new()
 		_boxart_request.use_threads = true
@@ -455,24 +410,13 @@ func _on_boxart_completed(result: int, code: int, _headers: PackedStringArray, b
 		return
 	var tex := ImageTexture.create_from_image(img)
 	_boxart_cache[cache_key] = tex
-	_apply_boxart(cell_idx, tex)
-
-
-func _apply_boxart(cell_index: int, tex: Texture2D) -> void:
-	if cell_index < 0 or cell_index >= _cells.size():
-		return
-	var cell: PanelContainer = _cells[cell_index]
-	var vbox: VBoxContainer = cell.get_child(0)
-	var tex_rect: TextureRect = vbox.get_child(0)
-	tex_rect.texture = tex
+	if cell_idx < _cells.size():
+		RomCell.set_boxart(_cells[cell_idx], tex)
 
 
 # ─── Input / navigation ────────────────────────────────────────────────────
 
 func _input(event: InputEvent) -> void:
-	if _search_mode:
-		_handle_search_input(event)
-		return
 	if event.is_action_pressed("ui_cancel"):
 		get_viewport().set_input_as_handled()
 		get_tree().change_scene_to_file("res://main.tscn")
@@ -511,7 +455,7 @@ func _input(event: InputEvent) -> void:
 			_move_cell(0, -1)
 			get_viewport().set_input_as_handled()
 		elif event.is_action_pressed("ui_down"):
-			if _cell_index < 3:
+			if _cell_index < _grid_columns:
 				_focus_in_tabs = true
 				_update_focus_visual()
 			else:
@@ -522,15 +466,7 @@ func _input(event: InputEvent) -> void:
 			get_viewport().set_input_as_handled()
 
 
-func _process(delta: float) -> void:
-	# Search auto-advance while L shoulder held.
-	if _search_mode and _search_advance_held:
-		_search_advance_accum += delta
-		if _search_advance_accum >= 0.1:
-			_search_advance_accum = 0.0
-			_cycle_search_slot(_search_cursor, 1)
-		return
-	# Download progress.
+func _process(_delta: float) -> void:
 	if _download_request == null:
 		return
 	var body := _download_request.get_body_size()
@@ -538,13 +474,11 @@ func _process(delta: float) -> void:
 	if body > 0:
 		download_bar.max_value = float(body)
 		download_bar.value = float(got)
-		download_label.text = "Downloading… %s / %s" % [_format_size(int(got)), _format_size(int(body))]
+		download_label.text = "Downloading… %s / %s" % [RomCell.format_size(int(got)), RomCell.format_size(int(body))]
 
 
 func _on_cell_gui_input(event: InputEvent, cell_index: int) -> void:
 	if event is InputEventMouseButton and event.pressed and event.button_index == MOUSE_BUTTON_LEFT:
-		if _search_mode:
-			return
 		if cell_index < 0 or cell_index >= _items_slice_size():
 			return
 		_cell_index = cell_index
@@ -557,11 +491,11 @@ func _move_cell(dx: int, dy: int) -> void:
 	var visible_count := _items_slice_size()
 	if visible_count == 0:
 		return
-	var col: int = _cell_index % 3
-	var row: int = _cell_index / 3
-	var new_col: int = clampi(col + dx, 0, 2)
-	var new_row: int = clampi(row + dy, 0, maxi(0, (visible_count - 1) / 3))
-	var new_idx: int = new_row * 3 + new_col
+	var col: int = _cell_index % _grid_columns
+	var row: int = _cell_index / _grid_columns
+	var new_col: int = clampi(col + dx, 0, _grid_columns - 1)
+	var new_row: int = clampi(row + dy, 0, maxi(0, (visible_count - 1) / _grid_columns))
+	var new_idx: int = new_row * _grid_columns + new_col
 	if new_idx >= visible_count:
 		new_idx = visible_count - 1
 	_cell_index = new_idx
@@ -573,10 +507,6 @@ func _move_tab(direction: int) -> void:
 	_update_focus_visual()
 
 
-func _visible_cell_count() -> int:
-	return _items_slice_size()
-
-
 func _update_focus_visual() -> void:
 	for i in _cells.size():
 		_cells[i].modulate = Color(0.7, 0.7, 0.7, 0.85) if (i != _cell_index or _focus_in_tabs) else Color(1, 1, 1, 1)
@@ -584,19 +514,44 @@ func _update_focus_visual() -> void:
 		_tab_buttons[i].modulate = Color(1, 0.85, 0.35, 1) if (i == _tab_index and _focus_in_tabs) else Color(1, 1, 1, 1)
 	if not _focus_in_tabs and _cell_index < _items_slice_size():
 		_request_boxart_for(_cell_index)
+		_update_detail_panel()
+
+
+func _update_detail_panel() -> void:
+	if _cell_index < 0 or _cell_index >= _items_slice_size():
+		detail_label.text = ""
+		return
+	var abs_idx := _offset + _cell_index
+	if abs_idx >= _items.size():
+		detail_label.text = ""
+		return
+	var row: Dictionary = _items[abs_idx]
+	var title := String(row.get("title", ""))
+	var sys := String(row.get("system", ""))
+	var size_str := RomCell.format_size(int(row.get("file_size", 0)))
+	var desc := String(row.get("description", ""))
+	var header := "%s (%s) · %s" % [title, sys, size_str]
+	if desc == "":
+		detail_label.text = header
+	else:
+		# Cap description length so the panel doesn't overflow on small screens.
+		var cap := 80 if _is_small_screen else 240
+		if desc.length() > cap:
+			desc = desc.substr(0, cap - 1) + "…"
+		detail_label.text = header + "\n" + desc
 
 
 func _next_page() -> void:
-	if _offset + PAGE_SIZE >= _total:
+	if _offset + _page_size >= _total:
 		return
-	_offset += PAGE_SIZE
+	_offset += _page_size
 	_refresh_page()
 
 
 func _prev_page() -> void:
 	if _offset == 0:
 		return
-	_offset = maxi(0, _offset - PAGE_SIZE)
+	_offset = maxi(0, _offset - _page_size)
 	_refresh_page()
 
 
@@ -608,166 +563,13 @@ func _on_tab_selected(idx: int) -> void:
 		_fetch_catalog(true)
 		return
 	if code == TAB_SEARCH:
-		_enter_search_mode()
+		# Hand off to dedicated search scene — browse state survives via the
+		# on-disk catalog cache, so coming back is instant (cache-first load).
+		get_tree().change_scene_to_file("res://search.tscn")
 		return
 	_system_filter = "" if code == "all" else code
 	_offset = 0
-	_search_mode = false
 	_apply_system_filter()
-	_refresh_page()
-
-
-# ─── Search mode (slot-wheel + POST /api/search) ───────────────────────────
-
-func _enter_search_mode() -> void:
-	_search_mode = true
-	_focus_in_tabs = false
-	for i in SEARCH_SLOT_COUNT:
-		_search_slots[i] = " "
-	_search_cursor = 0
-	_search_advance_held = false
-	_search_advance_accum = 0.0
-	_render_search_slots()
-
-
-func _exit_search_mode() -> void:
-	_search_mode = false
-	_search_advance_held = false
-	_apply_system_filter()
-	_refresh_page()
-
-
-func _render_search_slots() -> void:
-	_clear_cells()
-	var n := _cells.size()
-	for i in SEARCH_SLOT_COUNT:
-		var cell_idx := i
-		if cell_idx >= n:
-			break
-		var cell: PanelContainer = _cells[cell_idx]
-		var vbox: VBoxContainer = cell.get_child(0)
-		var tex: TextureRect = vbox.get_child(0)
-		var title: Label = vbox.get_child(1)
-		var size_label: Label = vbox.get_child(2)
-		tex.texture = null
-		var ch := _search_slots[i]
-		title.text = "▔" if ch == " " else ch.to_upper()
-		size_label.text = "▲▼" if i == _search_cursor else ""
-		if i == _search_cursor:
-			cell.modulate = Color(1, 1, 1, 1)
-		else:
-			cell.modulate = Color(0.7, 0.7, 0.7, 0.85)
-		cell.visible = true
-	page_header.text = "Search: %s   (L=auto-advance, A=go, B=back)" % _search_query_string()
-	_cell_index = 0
-
-
-func _search_query_string() -> String:
-	var parts: Array = []
-	for ch in _search_slots:
-		if ch != " ":
-			parts.append(ch)
-	return "".join(parts)
-
-
-func _handle_search_input(event: InputEvent) -> void:
-	if event.is_action_pressed("ui_cancel"):
-		get_viewport().set_input_as_handled()
-		_exit_search_mode()
-		return
-	if event.is_action_pressed("ui_left"):
-		get_viewport().set_input_as_handled()
-		_search_cursor = (_search_cursor - 1 + SEARCH_SLOT_COUNT) % SEARCH_SLOT_COUNT
-		_render_search_slots()
-		return
-	if event.is_action_pressed("ui_right"):
-		get_viewport().set_input_as_handled()
-		_search_cursor = (_search_cursor + 1) % SEARCH_SLOT_COUNT
-		_render_search_slots()
-		return
-	if event.is_action_pressed("ui_up"):
-		get_viewport().set_input_as_handled()
-		_cycle_search_slot(_search_cursor, -1)
-		return
-	if event.is_action_pressed("ui_down"):
-		get_viewport().set_input_as_handled()
-		_cycle_search_slot(_search_cursor, 1)
-		return
-	# L shoulder = auto-advance (ui_page_up). Hold = 10 Hz cycle.
-	if event.is_action_pressed("ui_page_up"):
-		get_viewport().set_input_as_handled()
-		_search_advance_held = true
-		_search_advance_accum = 0.0
-		_cycle_search_slot(_search_cursor, 1)
-		return
-	if event.is_action_released("ui_page_up"):
-		_search_advance_held = false
-		return
-	if event.is_action_pressed("ui_page_down"):
-		# R shoulder = quick submit shortcut (mirror of A).
-		get_viewport().set_input_as_handled()
-		_submit_search()
-		return
-	if event.is_action_pressed("ui_accept"):
-		get_viewport().set_input_as_handled()
-		_submit_search()
-		return
-
-
-func _cycle_search_slot(idx: int, dir: int) -> void:
-	var cur := SEARCH_ALPHABET.find(_search_slots[idx])
-	if cur < 0:
-		cur = 0
-	var nxt := (cur + dir + SEARCH_ALPHABET.length()) % SEARCH_ALPHABET.length()
-	_search_slots[idx] = SEARCH_ALPHABET[nxt]
-	_render_search_slots()
-
-
-func _submit_search() -> void:
-	var q := _search_query_string()
-	if q == "":
-		page_header.text = "Type at least one letter"
-		return
-	if _search_request != null:
-		print(LOG_PREFIX, " search already in progress")
-		return
-	_search_request = HTTPRequest.new()
-	_search_request.use_threads = true
-	add_child(_search_request)
-	_search_request.request_completed.connect(_on_search_completed)
-	var payload := JSON.stringify({"query": q, "limit": PAGE_SIZE * 4})
-	var headers := PackedStringArray(["Content-Type: application/json"])
-	page_header.text = "Searching “%s”…" % q
-	print(LOG_PREFIX, " POST /api/search ", payload)
-	var err := _search_request.request(
-		"%s/api/search" % _server_url, headers, HTTPClient.METHOD_POST, payload
-	)
-	if err != OK:
-		page_header.text = "Search request err: %d" % err
-		_search_request.queue_free()
-		_search_request = null
-
-
-func _on_search_completed(result: int, code: int, _headers: PackedStringArray, body: PackedByteArray) -> void:
-	_search_request.queue_free()
-	_search_request = null
-	if result != HTTPRequest.RESULT_SUCCESS or code != 200:
-		page_header.text = "Search failed (result=%d code=%d)" % [result, code]
-		return
-	var json := JSON.new()
-	if json.parse(body.get_string_from_utf8()) != OK:
-		page_header.text = "Bad JSON from /api/search"
-		return
-	var parsed: Dictionary = json.data
-	var items = parsed.get("items", [])
-	if items.is_empty():
-		page_header.text = "No matches for “%s”" % _search_query_string()
-		return
-	# Display results as a flat list reusing the same paging machinery.
-	_search_mode = false  # exit slot UI; results render via _refresh_page.
-	_items = items
-	_total = items.size()
-	_offset = 0
 	_refresh_page()
 
 

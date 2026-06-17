@@ -88,10 +88,15 @@ def _invalidate_catalog_cache() -> None:
 
 
 def _build_catalog_snapshot() -> bytes:
-    """Build compact catalog JSON: [{id,title,system,filename,file_ext,file_size,boxart_status}]."""
+    """Build compact catalog JSON.
+
+    Fields: id,title,system,filename,file_ext,file_size,boxart_status,description.
+    `description` is null when never backfilled. Bumps payload ~1 MB for ~1236
+    described ROMs but removes the need for per-ROM GETs from the device UI.
+    """
     conn = db_conn()
     rows = conn.execute(
-        "SELECT id, title, system, filename, file_ext, file_size, boxart_status "
+        "SELECT id, title, system, filename, file_ext, file_size, boxart_status, description "
         "FROM roms ORDER BY title"
     ).fetchall()
     conn.close()
@@ -104,6 +109,7 @@ def _build_catalog_snapshot() -> bytes:
             "file_ext": r["file_ext"],
             "file_size": r["file_size"],
             "boxart_status": r["boxart_status"],
+            "description": r["description"],
         }
         for r in rows
     ]

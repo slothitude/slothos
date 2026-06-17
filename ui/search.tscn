@@ -1,0 +1,113 @@
+[gd_scene load_steps=2 format=3 uid="uid://slothossearch"]
+
+[ext_resource type="Script" path="res://search.gd" id="1_search"]
+
+[node name="Search" type="Control"]
+layout_mode = 3
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+script = ExtResource("1_search")
+
+[node name="BG" type="ColorRect" parent="."]
+layout_mode = 1
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+color = Color(0.04, 0.16, 0.30, 1)
+
+[node name="TopBar" type="HBoxContainer" parent="."]
+layout_mode = 1
+anchors_preset = 10
+anchor_right = 1.0
+offset_left = 16.0
+offset_top = 12.0
+offset_right = -16.0
+offset_bottom = 44.0
+grow_horizontal = 2
+theme_override_constants/separation = 8
+
+[node name="QueryPrefix" type="Label" parent="TopBar"]
+layout_mode = 2
+theme_override_font_sizes/font_size = 16
+theme_override_colors/font_color = Color(0.7, 0.85, 1, 0.8)
+text = "Query:"
+
+[node name="QueryLabel" type="Label" parent="TopBar"]
+layout_mode = 2
+size_flags_horizontal = 3
+theme_override_font_sizes/font_size = 16
+theme_override_colors/font_color = Color(0.95, 0.98, 1, 1)
+clip_text = true
+text = ""
+
+[node name="GoButton" type="Button" parent="TopBar"]
+layout_mode = 2
+custom_minimum_size = Vector2(96, 0)
+theme_override_font_sizes/font_size = 14
+text = "⌕ Go"
+
+[node name="HiddenEdit" type="LineEdit" parent="."]
+visible = false
+layout_mode = 1
+placeholder_text = "physical keyboard input"
+
+[node name="Keyboard" type="GridContainer" parent="."]
+layout_mode = 1
+anchors_preset = 10
+anchor_right = 1.0
+offset_left = 16.0
+offset_top = 52.0
+offset_right = -16.0
+offset_bottom = 196.0
+grow_horizontal = 2
+theme_override_constants/separation = 6
+columns = 10
+
+[node name="PageHeader" type="Label" parent="."]
+layout_mode = 1
+anchors_preset = 10
+anchor_right = 1.0
+offset_left = 16.0
+offset_top = 204.0
+offset_right = -16.0
+offset_bottom = 228.0
+grow_horizontal = 2
+theme_override_font_sizes/font_size = 14
+theme_override_colors/font_color = Color(0.7, 0.85, 1, 0.8)
+text = "Type to search"
+
+[node name="Grid" type="GridContainer" parent="."]
+layout_mode = 1
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+offset_left = 16.0
+offset_top = 232.0
+offset_right = -16.0
+offset_bottom = -32.0
+grow_horizontal = 2
+grow_vertical = 2
+theme_override_constants/separation = 10
+columns = 6
+
+[node name="Footer" type="Label" parent="."]
+layout_mode = 1
+anchors_preset = 12
+anchor_top = 1.0
+anchor_right = 1.0
+anchor_bottom = 1.0
+offset_left = 16.0
+offset_top = -28.0
+offset_right = -16.0
+offset_bottom = -4.0
+grow_horizontal = 2
+grow_vertical = 0
+theme_override_font_sizes/font_size = 13
+theme_override_colors/font_color = Color(0.6, 0.75, 0.9, 0.6)
+text = "A:Type/Select   B:Back   Enter cell:Submit"
+horizontal_alignment = 1

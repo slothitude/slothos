@@ -50,6 +50,15 @@ case "$RC" in
 			exit 42
 		fi
 		;;
+	43)
+		log "launch game script"
+		if [ -x /tmp/slothos-launch-game.sh ]; then
+			exec /tmp/slothos-launch-game.sh
+		else
+			log "missing /tmp/slothos-launch-game.sh — back to stock UI"
+			exec "$STOCK_LOADAPP"
+		fi
+		;;
 	0)
 		log "normal exit (power action dispatched inside Godot)"
 		exit 0

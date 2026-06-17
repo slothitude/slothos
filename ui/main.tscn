@@ -1,9 +1,13 @@
-[gd_scene load_steps=7 format=3 uid="uid://slothosmain"]
+[gd_scene format=3 uid="uid://slothosmain"]
 
-[ext_resource type="Script" path="res://main.gd" id="1_main"]
-[ext_resource type="Texture2D" path="res://assets/icon-128.png" id="2_logo"]
+[ext_resource type="Script" uid="uid://pcbouwsvr83a" path="res://main.gd" id="1_main"]
+[ext_resource type="Texture2D" uid="uid://2ttdpxoi4xnq" path="res://assets/icon-128.png" id="2_logo"]
 
 [sub_resource type="StyleBoxFlat" id="sb_normal"]
+content_margin_left = 18.0
+content_margin_top = 12.0
+content_margin_right = 18.0
+content_margin_bottom = 12.0
 bg_color = Color(0.08, 0.22, 0.38, 0.9)
 border_width_left = 2
 border_width_top = 2
@@ -14,28 +18,28 @@ corner_radius_top_left = 8
 corner_radius_top_right = 8
 corner_radius_bottom_right = 8
 corner_radius_bottom_left = 8
+
+[sub_resource type="StyleBoxFlat" id="sb_pressed"]
 content_margin_left = 18.0
 content_margin_top = 12.0
 content_margin_right = 18.0
 content_margin_bottom = 12.0
-
-[sub_resource type="StyleBoxFlat" id="sb_focus"]
-bg_color = Color(0.15, 0.35, 0.55, 0.95)
-border_width_left = 3
-border_width_top = 3
-border_width_right = 3
-border_width_bottom = 3
-border_color = Color(1, 0.85, 0.35, 1)
+bg_color = Color(0.2, 0.45, 0.65, 1)
+border_width_left = 2
+border_width_top = 2
+border_width_right = 2
+border_width_bottom = 2
+border_color = Color(1, 1, 0.7, 1)
 corner_radius_top_left = 8
 corner_radius_top_right = 8
 corner_radius_bottom_right = 8
 corner_radius_bottom_left = 8
+
+[sub_resource type="StyleBoxFlat" id="sb_hover"]
 content_margin_left = 18.0
 content_margin_top = 12.0
 content_margin_right = 18.0
 content_margin_bottom = 12.0
-
-[sub_resource type="StyleBoxFlat" id="sb_hover"]
 bg_color = Color(0.15, 0.35, 0.55, 0.95)
 border_width_left = 2
 border_width_top = 2
@@ -46,28 +50,24 @@ corner_radius_top_left = 8
 corner_radius_top_right = 8
 corner_radius_bottom_right = 8
 corner_radius_bottom_left = 8
+
+[sub_resource type="StyleBoxFlat" id="sb_focus"]
 content_margin_left = 18.0
 content_margin_top = 12.0
 content_margin_right = 18.0
 content_margin_bottom = 12.0
-
-[sub_resource type="StyleBoxFlat" id="sb_pressed"]
-bg_color = Color(0.20, 0.45, 0.65, 1)
-border_width_left = 2
-border_width_top = 2
-border_width_right = 2
-border_width_bottom = 2
-border_color = Color(1, 1, 0.7, 1)
+bg_color = Color(0.15, 0.35, 0.55, 0.95)
+border_width_left = 3
+border_width_top = 3
+border_width_right = 3
+border_width_bottom = 3
+border_color = Color(1, 0.85, 0.35, 1)
 corner_radius_top_left = 8
 corner_radius_top_right = 8
 corner_radius_bottom_right = 8
 corner_radius_bottom_left = 8
-content_margin_left = 18.0
-content_margin_top = 12.0
-content_margin_right = 18.0
-content_margin_bottom = 12.0
 
-[node name="Root" type="Control"]
+[node name="Root" type="Control" unique_id=1050959682]
 layout_mode = 3
 anchors_preset = 15
 anchor_right = 1.0
@@ -76,57 +76,33 @@ grow_horizontal = 2
 grow_vertical = 2
 script = ExtResource("1_main")
 
-[node name="BG" type="ColorRect" parent="."]
+[node name="BG" type="ColorRect" parent="." unique_id=1642063511]
 layout_mode = 1
 anchors_preset = 15
 anchor_right = 1.0
 anchor_bottom = 1.0
 grow_horizontal = 2
 grow_vertical = 2
-color = Color(0.04, 0.16, 0.30, 1)
+color = Color(0.04, 0.16, 0.3, 1)
 
-[node name="Logo" type="TextureRect" parent="."]
+[node name="Logo" type="TextureRect" parent="." unique_id=2030172019]
 layout_mode = 1
 anchors_preset = 7
 anchor_left = 0.5
+anchor_top = 1.0
 anchor_right = 0.5
 anchor_bottom = 1.0
-grow_horizontal = 2
-grow_vertical = 0
 offset_left = -64.0
 offset_top = 14.0
 offset_right = 64.0
 offset_bottom = 142.0
+grow_horizontal = 2
+grow_vertical = 0
 texture = ExtResource("2_logo")
 expand_mode = 1
 stretch_mode = 5
 
-[node name="Header" type="Label" parent="."]
-layout_mode = 1
-anchors_preset = 10
-anchor_right = 1.0
-offset_left = 16.0
-offset_top = 144.0
-offset_right = -16.0
-offset_bottom = 188.0
-grow_horizontal = 2
-theme_override_font_sizes/font_size = 36
-text = "SLOTHOS"
-
-[node name="Subhead" type="Label" parent="."]
-layout_mode = 1
-anchors_preset = 10
-anchor_right = 1.0
-offset_left = 16.0
-offset_top = 188.0
-offset_right = -16.0
-offset_bottom = 212.0
-grow_horizontal = 2
-theme_override_font_sizes/font_size = 14
-theme_override_colors/font_color = Color(0.7, 0.85, 1, 0.7)
-text = "v0.1 — stock kernel, custom UI"
-
-[node name="Menu" type="VBoxContainer" parent="."]
+[node name="Menu" type="VBoxContainer" parent="." unique_id=1074373100]
 layout_mode = 1
 anchors_preset = 8
 anchor_left = 0.5
@@ -141,46 +117,59 @@ grow_horizontal = 2
 grow_vertical = 2
 theme_override_constants/separation = 12
 
-[node name="Resume" type="Button" parent="Menu"]
+[node name="Browse" type="Button" parent="Menu" unique_id=1418568919]
 layout_mode = 2
 theme_override_colors/font_color = Color(0.92, 0.95, 1, 1)
-theme_override_colors/font_hover_color = Color(1, 0.85, 0.35, 1)
-theme_override_colors/font_pressed_color = Color(1, 1, 0.7, 1)
 theme_override_colors/font_focus_color = Color(1, 0.85, 0.35, 1)
+theme_override_colors/font_pressed_color = Color(1, 1, 0.7, 1)
+theme_override_colors/font_hover_color = Color(1, 0.85, 0.35, 1)
 theme_override_font_sizes/font_size = 22
 theme_override_styles/normal = SubResource("sb_normal")
+theme_override_styles/pressed = SubResource("sb_pressed")
 theme_override_styles/hover = SubResource("sb_hover")
 theme_override_styles/focus = SubResource("sb_focus")
+text = "Browse ROMs"
+
+[node name="Resume" type="Button" parent="Menu" unique_id=1695860057]
+layout_mode = 2
+theme_override_colors/font_color = Color(0.92, 0.95, 1, 1)
+theme_override_colors/font_focus_color = Color(1, 0.85, 0.35, 1)
+theme_override_colors/font_pressed_color = Color(1, 1, 0.7, 1)
+theme_override_colors/font_hover_color = Color(1, 0.85, 0.35, 1)
+theme_override_font_sizes/font_size = 22
+theme_override_styles/normal = SubResource("sb_normal")
 theme_override_styles/pressed = SubResource("sb_pressed")
+theme_override_styles/hover = SubResource("sb_hover")
+theme_override_styles/focus = SubResource("sb_focus")
 text = "Resume Stock UI"
 
-[node name="Reboot" type="Button" parent="Menu"]
+[node name="Reboot" type="Button" parent="Menu" unique_id=1568889913]
 layout_mode = 2
 theme_override_colors/font_color = Color(0.92, 0.95, 1, 1)
-theme_override_colors/font_hover_color = Color(1, 0.85, 0.35, 1)
-theme_override_colors/font_pressed_color = Color(1, 1, 0.7, 1)
 theme_override_colors/font_focus_color = Color(1, 0.85, 0.35, 1)
+theme_override_colors/font_pressed_color = Color(1, 1, 0.7, 1)
+theme_override_colors/font_hover_color = Color(1, 0.85, 0.35, 1)
 theme_override_font_sizes/font_size = 22
 theme_override_styles/normal = SubResource("sb_normal")
+theme_override_styles/pressed = SubResource("sb_pressed")
 theme_override_styles/hover = SubResource("sb_hover")
 theme_override_styles/focus = SubResource("sb_focus")
-theme_override_styles/pressed = SubResource("sb_pressed")
 text = "Reboot"
 
-[node name="PowerOff" type="Button" parent="Menu"]
+[node name="PowerOff" type="Button" parent="Menu" unique_id=1643808864]
 layout_mode = 2
 theme_override_colors/font_color = Color(0.92, 0.95, 1, 1)
-theme_override_colors/font_hover_color = Color(1, 0.85, 0.35, 1)
-theme_override_colors/font_pressed_color = Color(1, 1, 0.7, 1)
 theme_override_colors/font_focus_color = Color(1, 0.85, 0.35, 1)
+theme_override_colors/font_pressed_color = Color(1, 1, 0.7, 1)
+theme_override_colors/font_hover_color = Color(1, 0.85, 0.35, 1)
 theme_override_font_sizes/font_size = 22
 theme_override_styles/normal = SubResource("sb_normal")
+theme_override_styles/pressed = SubResource("sb_pressed")
 theme_override_styles/hover = SubResource("sb_hover")
 theme_override_styles/focus = SubResource("sb_focus")
-theme_override_styles/pressed = SubResource("sb_pressed")
 text = "Power Off"
 
-[node name="Footer" type="Label" parent="."]
+[node name="Footer" type="Label" parent="." unique_id=1402646932]
 layout_mode = 1
 anchors_preset = 12
 anchor_top = 1.0
@@ -192,7 +181,30 @@ offset_right = -16.0
 offset_bottom = -10.0
 grow_horizontal = 2
 grow_vertical = 0
-theme_override_font_sizes/font_size = 13
 theme_override_colors/font_color = Color(0.6, 0.75, 0.9, 0.6)
+theme_override_font_sizes/font_size = 13
 text = "D-pad: navigate    ○ / × : select    ☐ : back"
+horizontal_alignment = 1
+
+[node name="header_vbox" type="VBoxContainer" parent="." unique_id=1599081909]
+layout_mode = 1
+anchors_preset = 5
+anchor_left = 0.5
+anchor_right = 0.5
+offset_left = -20.0
+offset_right = 20.0
+offset_bottom = 40.0
+grow_horizontal = 2
+
+[node name="Header" type="Label" parent="header_vbox" unique_id=1665922583]
+layout_mode = 2
+theme_override_font_sizes/font_size = 36
+text = "SLOTHOS"
+horizontal_alignment = 1
+
+[node name="Subhead" type="Label" parent="header_vbox" unique_id=1259804330]
+layout_mode = 2
+theme_override_colors/font_color = Color(0.7, 0.85, 1, 0.7)
+theme_override_font_sizes/font_size = 14
+text = "v0.1 — stock kernel, custom UI"
 horizontal_alignment = 1

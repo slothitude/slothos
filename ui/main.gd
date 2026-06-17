@@ -13,6 +13,7 @@ const LOG_PREFIX := "slothos:"
 
 @onready var menu: VBoxContainer = $Menu
 @onready var buttons: Array[Button] = [
+	$Menu/Browse as Button,
 	$Menu/Resume as Button,
 	$Menu/Reboot as Button,
 	$Menu/PowerOff as Button,
@@ -29,8 +30,16 @@ func _ready() -> void:
 	# Godot 4.5 has no public API to dump the SDL mapping; just count pads.
 	if pads.size() > 0:
 		print(LOG_PREFIX, " ", pads.size(), " joypad(s) connected")
+	# Mouse support: click a button to focus + activate it.
+	for i in buttons.size():
+		buttons[i].pressed.connect(_on_button_pressed.bind(i))
 	_focus(0, false)
 	DisplayServer.window_set_mode(DisplayServer.WINDOW_MODE_FULLSCREEN)
+
+
+func _on_button_pressed(idx: int) -> void:
+	_idx = idx
+	_activate()
 
 
 func _focus(new_idx: int, wrap: bool) -> void:
@@ -74,10 +83,12 @@ func _activate() -> void:
 	print(LOG_PREFIX, " activate idx=", _idx, " text=", buttons[_idx].text)
 	match _idx:
 		0:
-			_resume_stock()
+			get_tree().change_scene_to_file("res://library.tscn")
 		1:
-			_systemctl("reboot")
+			_resume_stock()
 		2:
+			_systemctl("reboot")
+		3:
 			_systemctl("poweroff")
 
 
