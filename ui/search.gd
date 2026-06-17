@@ -46,10 +46,12 @@ const GRID_COLUMNS := 3
 const PAGE_SIZE := 18  # 3 cols × 6 rows
 
 var _search_request: HTTPRequest = null
-var _boxart_request: HTTPRequest = null
+
+# Boxart prefetch pool — mirrors library.gd's design. See comments there.
+const PREFETCH_LIMIT := 6
 var _boxart_cache: Dictionary = {}
-var _boxart_pending_cell: int = -1
-var _boxart_pending_key: String = ""
+var _boxart_inflight: Array[HTTPRequest] = []
+var _boxart_queue: Array[Dictionary] = []
 
 # Auto-search debounce (disabled by default — see settings.cfg).
 var _auto_search_accum: float = 0.0
@@ -320,13 +322,14 @@ func _render_results() -> void:
 	var total_pages := maxi(1, ceili(float(_total) / float(PAGE_SIZE)))
 	page_header.text = "Page %d/%d · %d results for \"%s\"" % [page_num, total_pages, _total, _query]
 	_update_focus_visual()
+	_prefetch_page_boxarts()
 
 
 func _items_slice_size() -> int:
 	return mini(PAGE_SIZE, maxi(0, _total - _offset))
 
 
-# ─── Boxart lazy-load ──────────────────────────────────────────────────────
+# ─── Boxart lazy-load (pooled prefetch) ─────────────────────────────────────
 
 func _request_boxart_for(cell_index: int) -> void:
 	if cell_index < 0 or cell_index >= _items_slice_size():
@@ -342,33 +345,107 @@ func _request_boxart_for(cell_index: int) -> void:
 		RomCell.set_boxart(_cells[cell_index], _boxart_cache[cache_key])
 		return
 	RomCell.set_boxart(_cells[cell_index], null)
-	if _boxart_request == null:
-		_boxart_request = HTTPRequest.new()
-		_boxart_request.use_threads = true
-		add_child(_boxart_request)
-		_boxart_request.request_completed.connect(_on_boxart_completed)
-	_boxart_pending_cell = cell_index
-	_boxart_pending_key = cache_key
+	if _is_boxart_pending(cache_key):
+		return
 	var url := "%s/boxart/%s/%s" % [_server_url, sys, title.uri_encode()]
-	var err := _boxart_request.request(url)
+	_spawn_boxart_request(cell_index, cache_key, title, url)
+
+
+func _prefetch_page_boxarts() -> void:
+	var slice_size := _items_slice_size()
+	for cell_idx in range(slice_size):
+		var abs_idx := _offset + cell_idx
+		if abs_idx >= _results.size():
+			break
+		var row: Dictionary = _results[abs_idx]
+		var sys := String(row.get("system", ""))
+		var title := String(row.get("title", ""))
+		var cache_key := "%s/%s" % [sys, title]
+		if _boxart_cache.has(cache_key):
+			RomCell.set_boxart(_cells[cell_idx], _boxart_cache[cache_key])
+			continue
+		if _is_boxart_pending(cache_key):
+			continue
+		var url := "%s/boxart/%s/%s" % [_server_url, sys, title.uri_encode()]
+		_spawn_boxart_request(cell_idx, cache_key, title, url)
+
+
+func _is_boxart_pending(cache_key: String) -> bool:
+	for req in _boxart_inflight:
+		if String(req.get_meta("cache_key", "")) == cache_key:
+			return true
+	for entry in _boxart_queue:
+		if String(entry.get("cache_key", "")) == cache_key:
+			return true
+	return false
+
+
+func _spawn_boxart_request(cell_idx: int, cache_key: String, title_at_request: String, url: String) -> void:
+	var entry := {
+		"cell_idx": cell_idx,
+		"cache_key": cache_key,
+		"title_at_request": title_at_request,
+		"url": url,
+	}
+	if _boxart_inflight.size() >= PREFETCH_LIMIT:
+		_boxart_queue.append(entry)
+		return
+	_do_boxart_request(entry)
+
+
+func _do_boxart_request(entry: Dictionary) -> void:
+	var cell_idx: int = entry["cell_idx"]
+	var cache_key: String = entry["cache_key"]
+	var title_at_request: String = entry["title_at_request"]
+	var url: String = entry["url"]
+	var req := HTTPRequest.new()
+	req.use_threads = true
+	req.set_meta("cell_idx", cell_idx)
+	req.set_meta("cache_key", cache_key)
+	req.set_meta("title_at_request", title_at_request)
+	add_child(req)
+	req.request_completed.connect(_on_boxart_completed.bind(req))
+	_boxart_inflight.append(req)
+	var err := req.request(url)
 	if err != OK:
 		print(LOG_PREFIX, " boxart request err ", err)
+		_finish_boxart_request(req)
 
 
-func _on_boxart_completed(result: int, code: int, _headers: PackedStringArray, body: PackedByteArray) -> void:
-	var cell_idx := _boxart_pending_cell
-	var key := _boxart_pending_key
-	_boxart_pending_cell = -1
-	_boxart_pending_key = ""
+func _on_boxart_completed(result: int, code: int, _headers: PackedStringArray, body: PackedByteArray, req: HTTPRequest) -> void:
+	var cell_idx: int = req.get_meta("cell_idx", -1)
+	var cache_key: String = req.get_meta("cache_key", "")
+	var title_at_request: String = req.get_meta("title_at_request", "")
+	_finish_boxart_request(req)
 	if result != HTTPRequest.RESULT_SUCCESS or code != 200:
 		return
 	var img := Image.new()
 	if img.load_png_from_buffer(body) != OK:
 		return
 	var tex := ImageTexture.create_from_image(img)
-	_boxart_cache[key] = tex
-	if cell_idx >= 0 and cell_idx < _cells.size():
+	_boxart_cache[cache_key] = tex
+	if cell_idx < 0 or cell_idx >= _items_slice_size():
+		return
+	var abs_idx := _offset + cell_idx
+	if abs_idx >= _results.size():
+		return
+	var current_title := String(_results[abs_idx].get("title", ""))
+	if current_title != title_at_request:
+		return
+	if cell_idx < _cells.size() and _cells[cell_idx].visible:
 		RomCell.set_boxart(_cells[cell_idx], tex)
+
+
+func _finish_boxart_request(req: HTTPRequest) -> void:
+	_boxart_inflight.erase(req)
+	req.queue_free()
+	_drain_boxart_queue()
+
+
+func _drain_boxart_queue() -> void:
+	while _boxart_queue.size() > 0 and _boxart_inflight.size() < PREFETCH_LIMIT:
+		var entry: Dictionary = _boxart_queue.pop_front()
+		_do_boxart_request(entry)
 
 
 # ─── Download + launch ─────────────────────────────────────────────────────

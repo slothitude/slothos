@@ -92,8 +92,13 @@ var _offset: int = 0
 var _system_filter: String = ""      # "" = all
 
 var _boxart_cache: Dictionary = {}   # (system,title) -> ImageTexture
-var _boxart_request: HTTPRequest = null
-var _boxart_pending_cell: int = -1
+
+# Boxart prefetch pool: up to PREFETCH_LIMIT concurrent HTTPRequest nodes in flight.
+# Each request stores its own metadata (cell_idx, cache_key, title_at_request) so
+# the shared completion callback can resolve the right cell and detect stale cells.
+const PREFETCH_LIMIT := 6
+var _boxart_inflight: Array[HTTPRequest] = []    # currently in-flight requests
+var _boxart_queue: Array[Dictionary] = []        # pending {cell_idx, cache_key, url, title_at_request}
 
 var _catalog_request: HTTPRequest = null
 var _catalog_head_request: HTTPRequest = null
@@ -397,6 +402,7 @@ func _refresh_page() -> void:
 	_cell_index = 0
 	_focus_in_tabs = false
 	_update_focus_visual()
+	_prefetch_page_boxarts()
 
 
 func _show_page_header() -> void:
@@ -411,9 +417,20 @@ func _items_slice_size() -> int:
 	return mini(PAGE_SIZE, maxi(0, _total - _offset))
 
 
-# ─── Boxart lazy-load ──────────────────────────────────────────────────────
+# ─── Boxart lazy-load (pooled prefetch) ─────────────────────────────────────
+#
+# The pool supports up to PREFETCH_LIMIT (6) concurrent HTTPRequests. Overflow
+# fetches are queued in _boxart_queue and drained as slots free up. Each request
+# node carries its own metadata so the shared completion callback can resolve
+# the originating cell and detect page changes / cleared cells.
+#
+# Stale detection: the row title captured at request time is stored on the
+# request node as meta "title_at_request". On completion, we verify the row
+# currently at _offset+cell_idx still has the same title. If it doesn't (page
+# flipped, filter changed), we still cache the texture but don't paint the cell.
 
 func _request_boxart_for(cell_index: int) -> void:
+	# Focused-cell immediate path. Called from _update_focus_visual.
 	if cell_index < 0 or cell_index >= _items_slice_size():
 		return
 	var abs_idx := _offset + cell_index
@@ -427,40 +444,124 @@ func _request_boxart_for(cell_index: int) -> void:
 		RomCell.set_boxart(_cells[cell_index], _boxart_cache[cache_key])
 		return
 	RomCell.set_boxart(_cells[cell_index], null)
-	if _boxart_request == null:
-		_boxart_request = HTTPRequest.new()
-		_boxart_request.use_threads = true
-		add_child(_boxart_request)
-		_boxart_request.request_completed.connect(_on_boxart_completed)
-	_boxart_pending_cell = cell_index
+	# If a fetch is already in flight or queued for this key, don't duplicate.
+	if _is_boxart_pending(cache_key):
+		return
 	var url := "%s/boxart/%s/%s" % [_server_url, sys, title.uri_encode()]
-	print(LOG_PREFIX, " GET boxart ", url)
-	var err := _boxart_request.request(url)
+	_spawn_boxart_request(cell_index, cache_key, title, url)
+
+
+# Iterate the visible page and prefetch boxart for every cell that's missing it.
+# Called from _refresh_page() after _update_focus_visual() so the focused cell's
+# immediate fetch (above) is already queued; the remaining cells get queued here.
+func _prefetch_page_boxarts() -> void:
+	var slice_size := _items_slice_size()
+	for cell_idx in range(slice_size):
+		var abs_idx := _offset + cell_idx
+		if abs_idx >= _items.size():
+			break
+		var row: Dictionary = _items[abs_idx]
+		var sys := String(row.get("system", ""))
+		var title := String(row.get("title", ""))
+		var cache_key := "%s/%s" % [sys, title]
+		if _boxart_cache.has(cache_key):
+			# Already cached — paint immediately.
+			RomCell.set_boxart(_cells[cell_idx], _boxart_cache[cache_key])
+			continue
+		# Skip if already inflight or queued.
+		if _is_boxart_pending(cache_key):
+			continue
+		var url := "%s/boxart/%s/%s" % [_server_url, sys, title.uri_encode()]
+		_spawn_boxart_request(cell_idx, cache_key, title, url)
+
+
+# Returns true if cache_key is already in flight or queued.
+func _is_boxart_pending(cache_key: String) -> bool:
+	for req in _boxart_inflight:
+		if String(req.get_meta("cache_key", "")) == cache_key:
+			return true
+	for entry in _boxart_queue:
+		if String(entry.get("cache_key", "")) == cache_key:
+			return true
+	return false
+
+
+# Spawn an HTTPRequest for one boxart fetch, or queue it if the pool is full.
+func _spawn_boxart_request(cell_idx: int, cache_key: String, title_at_request: String, url: String) -> void:
+	var entry := {
+		"cell_idx": cell_idx,
+		"cache_key": cache_key,
+		"title_at_request": title_at_request,
+		"url": url,
+	}
+	if _boxart_inflight.size() >= PREFETCH_LIMIT:
+		_boxart_queue.append(entry)
+		return
+	_do_boxart_request(entry)
+
+
+# Actually create the HTTPRequest node and fire it.
+func _do_boxart_request(entry: Dictionary) -> void:
+	var cell_idx: int = entry["cell_idx"]
+	var cache_key: String = entry["cache_key"]
+	var title_at_request: String = entry["title_at_request"]
+	var url: String = entry["url"]
+	var req := HTTPRequest.new()
+	req.use_threads = true
+	req.set_meta("cell_idx", cell_idx)
+	req.set_meta("cache_key", cache_key)
+	req.set_meta("title_at_request", title_at_request)
+	add_child(req)
+	req.request_completed.connect(_on_boxart_completed.bind(req))
+	_boxart_inflight.append(req)
+	print(LOG_PREFIX, " GET boxart ", url, " cell=", cell_idx,
+		" inflight=", _boxart_inflight.size())
+	var err := req.request(url)
 	if err != OK:
 		print(LOG_PREFIX, " boxart request err ", err)
+		_finish_boxart_request(req)
 
 
-func _on_boxart_completed(result: int, code: int, _headers: PackedStringArray, body: PackedByteArray) -> void:
-	var cell_idx := _boxart_pending_cell
-	_boxart_pending_cell = -1
+# Shared completion callback. req is bound at connect time so we know which
+# request fired without relying on member state.
+func _on_boxart_completed(result: int, code: int, _headers: PackedStringArray, body: PackedByteArray, req: HTTPRequest) -> void:
+	var cell_idx: int = req.get_meta("cell_idx", -1)
+	var cache_key: String = req.get_meta("cache_key", "")
+	var title_at_request: String = req.get_meta("title_at_request", "")
+	_finish_boxart_request(req)
 	if result != HTTPRequest.RESULT_SUCCESS or code != 200:
 		return
-	if cell_idx < 0 or cell_idx >= _items_slice_size():
-		return
-	var abs_idx := _offset + cell_idx
-	if abs_idx >= _items.size():
-		return
-	var row: Dictionary = _items[abs_idx]
-	var cache_key := "%s/%s" % [String(row.get("system", "")), String(row.get("title", ""))]
 	var img := Image.new()
-	var err := img.load_png_from_buffer(body)
-	if err != OK:
-		print(LOG_PREFIX, " png decode err ", err)
+	if img.load_png_from_buffer(body) != OK:
+		print(LOG_PREFIX, " png decode err for ", cache_key)
 		return
 	var tex := ImageTexture.create_from_image(img)
 	_boxart_cache[cache_key] = tex
-	if cell_idx < _cells.size():
+	# Stale check: only paint if the cell still shows the same row.
+	if cell_idx < 0 or cell_idx >= _items_slice_size():
+		return  # page flipped; texture is cached for next time.
+	var abs_idx := _offset + cell_idx
+	if abs_idx >= _items.size():
+		return
+	var current_title := String(_items[abs_idx].get("title", ""))
+	if current_title != title_at_request:
+		return  # row at this slot changed; don't paint wrong art.
+	# Cell-still-visible check (RomCell.clear_cell sets visible=false).
+	if cell_idx < _cells.size() and _cells[cell_idx].visible:
 		RomCell.set_boxart(_cells[cell_idx], tex)
+
+
+# Remove req from inflight list, free it, then drain the queue if slots are open.
+func _finish_boxart_request(req: HTTPRequest) -> void:
+	_boxart_inflight.erase(req)
+	req.queue_free()
+	_drain_boxart_queue()
+
+
+func _drain_boxart_queue() -> void:
+	while _boxart_queue.size() > 0 and _boxart_inflight.size() < PREFETCH_LIMIT:
+		var entry: Dictionary = _boxart_queue.pop_front()
+		_do_boxart_request(entry)
 
 
 # ─── Input / navigation ────────────────────────────────────────────────────
