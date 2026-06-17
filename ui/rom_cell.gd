@@ -6,7 +6,7 @@
 ## the cell panel and exposes helpers to mutate its children.
 ##
 ## Cell layout (indices in vbox.get_child()):
-##   0 — AspectRatioContainer (ratio 0.75, holds the boxart TextureRect)
+##   0 — TextureRect (box art)
 ##   1 — Label (title)
 ##   2 — Label (size)
 class_name RomCell
@@ -45,40 +45,35 @@ static func build_cell(parent: GridContainer, cell_index: int) -> PanelContainer
 
 	var vbox := VBoxContainer.new()
 	vbox.alignment = BoxContainer.ALIGNMENT_CENTER
-	vbox.add_theme_constant_override("separation", 4)
+	vbox.add_theme_constant_override("separation", 2)
 	cell.add_child(vbox)
 
-	var aspect := AspectRatioContainer.new()
-	aspect.ratio = 0.75  # 3:4 portrait box art
-	aspect.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	aspect.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	# Floor on both dimensions so the layout engine has something to anchor to
-	# when the parent VBox has no other height constraints. Without this, on
-	# Godot 4.5 the ARC can collapse to 0×0 (no TextureRect minimum size to
-	# propagate up) and the painted texture is invisible.
-	aspect.custom_minimum_size = Vector2(140, 180)
-	vbox.add_child(aspect)
-
+	# Plain TextureRect sized to fit the cell budget. ARC was overcomplicating
+	# things and forcing cells past the grid's vertical budget. Box art on the
+	# server is 256×256 square — KEEP_ASPECT_CENTERED letter/pillarboxes it
+	# inside the rect without distortion or cropping. Rect is 130×80 so the
+	# cell fits 2-per-page in the ~288px grid budget.
 	var tex := TextureRect.new()
+	tex.custom_minimum_size = Vector2(130, 80)
 	tex.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
-	tex.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_COVERED
-	tex.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	tex.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	aspect.add_child(tex)
+	tex.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+	tex.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+	tex.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	vbox.add_child(tex)
 
 	var title := Label.new()
 	title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	title.vertical_alignment = VERTICAL_ALIGNMENT_TOP
 	title.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	title.custom_minimum_size = Vector2(0, 22)
-	title.add_theme_font_size_override("font_size", 12)
+	title.custom_minimum_size = Vector2(0, 18)
+	title.add_theme_font_size_override("font_size", 11)
 	title.add_theme_color_override("font_color", Color(0.92, 0.95, 1, 1))
 	vbox.add_child(title)
 
 	var size_lbl := Label.new()
 	size_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	size_lbl.custom_minimum_size = Vector2(0, 14)
-	size_lbl.add_theme_font_size_override("font_size", 11)
+	size_lbl.custom_minimum_size = Vector2(0, 10)
+	size_lbl.add_theme_font_size_override("font_size", 9)
 	size_lbl.add_theme_color_override("font_color", Color(0.7, 0.85, 1, 0.6))
 	vbox.add_child(size_lbl)
 
@@ -102,8 +97,7 @@ static func populate_cell(
 static func clear_cell(cell: PanelContainer) -> void:
 	cell.remove_meta(META_ROW)
 	var vbox: VBoxContainer = cell.get_child(0)
-	var aspect: AspectRatioContainer = vbox.get_child(0)
-	var tex: TextureRect = aspect.get_child(0)
+	var tex: TextureRect = vbox.get_child(0)
 	var title: Label = vbox.get_child(1)
 	var size_lbl: Label = vbox.get_child(2)
 	tex.texture = null
@@ -114,8 +108,7 @@ static func clear_cell(cell: PanelContainer) -> void:
 
 static func get_texture_rect(cell: PanelContainer) -> TextureRect:
 	var vbox: VBoxContainer = cell.get_child(0)
-	var aspect: AspectRatioContainer = vbox.get_child(0)
-	return aspect.get_child(0) as TextureRect
+	return vbox.get_child(0) as TextureRect
 
 
 static func set_boxart(cell: PanelContainer, tex: Texture2D) -> void:

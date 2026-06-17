@@ -44,7 +44,7 @@ const LAST_LAUNCH_PATH_DEFAULT := "user://last_launch.json"
 # Server enforces a 16 MB cap on save uploads; refuse to send anything larger.
 const SAVE_UPLOAD_MAX_BYTES := 16 * (1 << 20)
 
-const PAGE_ROWS := 3
+const PAGE_ROWS := 2  # 3 rows exceeded the 640×480 grid budget; 2 fits comfortably
 const GRID_COLUMNS := 3
 const PAGE_SIZE := PAGE_ROWS * GRID_COLUMNS  # 9
 
@@ -533,11 +533,7 @@ func _on_boxart_completed(result: int, code: int, _headers: PackedStringArray, b
 	var cache_key: String = req.get_meta("cache_key", "")
 	var title_at_request: String = req.get_meta("title_at_request", "")
 	_finish_boxart_request(req)
-	# DIAGNOSTIC (temporary): trace each completion through to paint.
-	print(LOG_PREFIX, " boxart completed cell=", cell_idx, " key=", cache_key,
-		" result=", result, " code=", code, " bytes=", body.size())
 	if result != HTTPRequest.RESULT_SUCCESS or code != 200:
-		print(LOG_PREFIX, " boxart SKIP reason=request_failed")
 		return
 	var img := Image.new()
 	if img.load_png_from_buffer(body) != OK:
@@ -547,23 +543,16 @@ func _on_boxart_completed(result: int, code: int, _headers: PackedStringArray, b
 	_boxart_cache[cache_key] = tex
 	# Stale check: only paint if the cell still shows the same row.
 	if cell_idx < 0 or cell_idx >= _items_slice_size():
-		print(LOG_PREFIX, " boxart SKIP cell=", cell_idx, " out of slice size=", _items_slice_size())
 		return  # page flipped; texture is cached for next time.
 	var abs_idx := _offset + cell_idx
 	if abs_idx >= _items.size():
-		print(LOG_PREFIX, " boxart SKIP abs=", abs_idx, " >= items=", _items.size())
 		return
 	var current_title := String(_items[abs_idx].get("title", ""))
 	if current_title != title_at_request:
-		print(LOG_PREFIX, " boxart SKIP title mismatch: '", title_at_request, "' vs '", current_title, "'")
 		return  # row at this slot changed; don't paint wrong art.
 	# Cell-still-visible check (RomCell.clear_cell sets visible=false).
 	if cell_idx < _cells.size() and _cells[cell_idx].visible:
-		var cell_size := _cells[cell_idx].size
-		print(LOG_PREFIX, " boxart PAINT cell=", cell_idx, " cell_size=", cell_size, " tex_size=", tex.get_size())
 		RomCell.set_boxart(_cells[cell_idx], tex)
-	else:
-		print(LOG_PREFIX, " boxart SKIP cell not visible or out of range (cells=", _cells.size(), ")")
 
 
 # Remove req from inflight list, free it, then drain the queue if slots are open.
