@@ -2,8 +2,12 @@
 from __future__ import annotations
 
 import asyncio
+import hashlib
+import json
 import sqlite3
 import sys
+import tempfile
+import time
 import uuid
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -50,6 +54,8 @@ EMUJS_DIR = Path(CFG["emujs_bundle_dir"])
 EMUJS_V3_DIR = Path(CFG.get("emujs_v3_bundle_dir", "/opt/slothos-roms/emujs-3.1.5"))
 NETPLAY_URL = CFG.get("netplay", {}).get("url", "")
 CORES_PATH = HERE / CFG.get("cores_config", "cores.yaml")
+OLLAMA_URL = CFG.get("ollama_url", "http://localhost:11434")
+EMBED_MODEL = CFG.get("embed_model", "nomic-embed-text")
 
 with CORES_PATH.open("r", encoding="utf-8") as fh:
     CORES = yaml.safe_load(fh)
@@ -59,6 +65,7 @@ for p in (ROMS_DIR, DB_PATH.parent, BOXART_DIR, SAVES_DIR):
     p.mkdir(parents=True, exist_ok=True)
 
 import scanner as scanner_mod  # noqa: E402
+import embeddings as embeddings_mod  # noqa: E402
 
 HTTP_CLIENT: Optional[httpx.AsyncClient] = None
 
@@ -67,6 +74,65 @@ def db_conn() -> sqlite3.Connection:
     conn = sqlite3.connect(str(DB_PATH))
     conn.row_factory = sqlite3.Row
     return conn
+
+
+# ---------- Phase 3.3 catalog snapshot cache ----------
+# In-memory cache of the compact JSON payload + ETag/Last-Modified.
+# Invalidated whenever /api/scan or /api/embed mutates the DB.
+_catalog_cache: dict = {"body": b"", "etag": "", "last_modified": "", "hash": ""}
+
+
+def _invalidate_catalog_cache() -> None:
+    _catalog_cache["body"] = b""
+    _catalog_cache["etag"] = ""
+    _catalog_cache["last_modified"] = ""
+    _catalog_cache["hash"] = ""
+
+
+def _build_catalog_snapshot() -> bytes:
+    """Build compact catalog JSON: [{id,title,system,filename,file_ext,file_size,boxart_status}]."""
+    conn = db_conn()
+    rows = conn.execute(
+        "SELECT id, title, system, filename, file_ext, file_size, boxart_status "
+        "FROM roms ORDER BY title"
+    ).fetchall()
+    conn.close()
+    items = [
+        {
+            "id": r["id"],
+            "title": r["title"],
+            "system": r["system"],
+            "filename": r["filename"],
+            "file_ext": r["file_ext"],
+            "file_size": r["file_size"],
+            "boxart_status": r["boxart_status"],
+        }
+        for r in rows
+    ]
+    return json.dumps(items, separators=(",", ":")).encode("utf-8")
+
+
+def _get_catalog_body() -> tuple[bytes, str, str]:
+    """Returns (body_bytes, etag, last_modified). Rebuilds if cache empty."""
+    if _catalog_cache["body"]:
+        return (
+            _catalog_cache["body"],
+            _catalog_cache["etag"],
+            _catalog_cache["last_modified"],
+        )
+    body = _build_catalog_snapshot()
+    h = hashlib.sha256(body).hexdigest()
+    conn = db_conn()
+    row = conn.execute(
+        "SELECT MAX(created_at) AS m FROM roms"
+    ).fetchone()
+    conn.close()
+    last_mod = (row["m"] if row and row["m"] else "1970-01-01T00:00:00Z")
+    _catalog_cache["body"] = body
+    _catalog_cache["hash"] = h
+    _catalog_cache["etag"] = f'"{h[:16]}"'
+    _catalog_cache["last_modified"] = last_mod
+    return body, _catalog_cache["etag"], _catalog_cache["last_modified"]
 
 
 @asynccontextmanager
@@ -112,13 +178,151 @@ async def health():
 
 
 @app.post("/api/scan")
-async def api_scan():
-    """Re-scan ROM directory and rebuild catalog."""
+async def api_scan(embed: bool = False):
+    """Re-scan ROM directory and rebuild catalog.
+
+    Pass embed=true to also embed any new titles via Ollama after the scan.
+    Embedding is slow (~30 min first time) — off by default.
+    """
     # run blocking scan in threadpool
     result = await asyncio.to_thread(
         scanner_mod.scan, ROMS_DIR, DB_PATH, CORES_PATH
     )
+    _invalidate_catalog_cache()
+    if embed:
+        emb, skipped = await asyncio.to_thread(
+            embeddings_mod.embed_all_missing,
+            DB_PATH,
+            ollama_url=OLLAMA_URL,
+            model=EMBED_MODEL,
+        )
+        result["embedded"] = emb
+        result["embedded_skipped"] = skipped
     return result
+
+
+# ---------- Phase 3.3 catalog snapshot + search ----------
+
+
+@app.get("/api/catalog.json")
+async def api_catalog_json(request: Request):
+    """Compact catalog snapshot for offline-first browsing on the device."""
+    body, etag, last_mod = await asyncio.to_thread(_get_catalog_body)
+    if_none_match = request.headers.get("if-none-match")
+    if if_none_match and if_none_match == etag:
+        return Response(status_code=304, headers={"ETag": etag})
+    return Response(
+        content=body,
+        media_type="application/json",
+        headers={
+            "ETag": etag,
+            "Last-Modified": last_mod,
+            "Cache-Control": "no-cache",
+        },
+    )
+
+
+@app.head("/api/catalog.json")
+async def api_catalog_json_head(request: Request):
+    """Cheap poll — device sends If-None-Match and reads 304 / ETag."""
+    _, etag, last_mod = await asyncio.to_thread(_get_catalog_body)
+    if_none_match = request.headers.get("if-none-match")
+    if if_none_match and if_none_match == etag:
+        return Response(status_code=304, headers={"ETag": etag})
+    body_size = len(_catalog_cache["body"])
+    return Response(
+        status_code=200,
+        headers={
+            "ETag": etag,
+            "Last-Modified": last_mod,
+            "Content-Length": str(body_size),
+            "Cache-Control": "no-cache",
+        },
+    )
+
+
+@app.get("/api/catalog.db")
+async def api_catalog_db():
+    """Raw SQLite snapshot (uses sqlite3 backup API to avoid half-written WAL)."""
+    tmp = tempfile.NamedTemporaryFile(
+        prefix="slothos-catalog-", suffix=".db", delete=False
+    )
+    tmp.close()
+    tmp_path = Path(tmp.name)
+
+    def _backup():
+        src = sqlite3.connect(str(DB_PATH))
+        try:
+            dst = sqlite3.connect(str(tmp_path))
+            try:
+                src.backup(dst)
+            finally:
+                dst.close()
+        finally:
+            src.close()
+
+    await asyncio.to_thread(_backup)
+    return FileResponse(
+        str(tmp_path),
+        media_type="application/x-sqlite3",
+        filename="catalog.db",
+    )
+
+
+@app.post("/api/search")
+async def api_search(payload: dict):
+    """Semantic nearest-neighbour over ROM titles.
+
+    Body: {"query": str, "system": Optional[str], "limit": int=20}.
+    Returns 503 if Ollama is unreachable.
+    """
+    query = (payload or {}).get("query", "").strip()
+    if not query:
+        raise HTTPException(400, "query is required")
+    system = (payload or {}).get("system")
+    if system == "":
+        system = None
+    limit_raw = (payload or {}).get("limit", 20)
+    try:
+        limit = max(1, min(100, int(limit_raw)))
+    except (TypeError, ValueError):
+        limit = 20
+
+    t0 = time.perf_counter()
+    try:
+        qvec = await asyncio.to_thread(
+            embeddings_mod.embed, query, OLLAMA_URL, EMBED_MODEL
+        )
+    except Exception as exc:  # noqa: BLE001
+        raise HTTPException(503, f"Embedding failed: {exc}")
+    items = await asyncio.to_thread(
+        lambda: embeddings_mod.cosine_search(
+            DB_PATH, qvec, system=system, limit=limit
+        )
+    )
+    took_ms = int((time.perf_counter() - t0) * 1000)
+    return {"items": items, "took_ms": took_ms}
+
+
+@app.post("/api/embed")
+async def api_embed():
+    """Trigger synchronous embed_all_missing. Blocks ~30 min first time."""
+    embedded, skipped = await asyncio.to_thread(
+        embeddings_mod.embed_all_missing,
+        DB_PATH,
+        ollama_url=OLLAMA_URL,
+        model=EMBED_MODEL,
+    )
+    return {"embedded": embedded, "skipped": skipped}
+
+
+@app.get("/api/embed/status")
+async def api_embed_status():
+    conn = db_conn()
+    total = conn.execute("SELECT COUNT(*) FROM roms").fetchone()[0]
+    done = conn.execute("SELECT COUNT(*) FROM rom_embeddings").fetchone()[0]
+    conn.close()
+    return {"total": total, "embedded": done, "missing": max(0, total - done)}
 
 
 def _row_to_dict(row: sqlite3.Row) -> dict:

@@ -50,6 +50,16 @@ def init_db(db_path: Path) -> sqlite3.Connection:
           PRIMARY KEY(device_id, rom_id),
           FOREIGN KEY (rom_id) REFERENCES roms(id)
         );
+
+        -- Phase 3.3: semantic search sidecar. Float32 LE, 768 dims (nomic-embed-text).
+        CREATE TABLE IF NOT EXISTS rom_embeddings (
+          rom_id      INTEGER PRIMARY KEY,
+          embedding   BLOB NOT NULL,
+          model       TEXT NOT NULL,
+          embedded_at TEXT DEFAULT CURRENT_TIMESTAMP,
+          FOREIGN KEY (rom_id) REFERENCES roms(id) ON DELETE CASCADE
+        );
+        CREATE INDEX IF NOT EXISTS idx_rom_embeddings_model ON rom_embeddings(model);
         """
     )
     conn.commit()
