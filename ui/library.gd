@@ -29,6 +29,17 @@ const CORE_NAMES := {
 
 const LAUNCH_SCRIPT_PATH := "/tmp/slothos-launch-game.sh"
 
+# Where the auto-generated device UUID lives if no explicit id is configured.
+const DEVICE_ID_FILE := "user://device_id.txt"
+
+# Persisted-launch marker file — presence in _ready() triggers an upload of the
+# device's local save back to /api/saves/{device_id}/{rom_id}, then it's deleted
+# so it only fires once per launch.
+const LAST_LAUNCH_PATH_DEFAULT := "user://last_launch.json"
+
+# Server enforces a 16 MB cap on save uploads; refuse to send anything larger.
+const SAVE_UPLOAD_MAX_BYTES := 16 * (1 << 20)
+
 const PAGE_ROWS := 3
 const GRID_COLUMNS := 3
 const PAGE_SIZE := PAGE_ROWS * GRID_COLUMNS  # 9
@@ -49,6 +60,17 @@ var _launch_cmd_template: String = ""
 
 var _cache_path: String = "user://catalog.json"
 var _auto_refresh: bool = true
+
+# Save-state sync settings (Phase 3.6).
+var _device_id: String = ""
+var _local_save_dir_template: String = "/mnt/sdcard/ROMs/{system}"
+var _srm_template: String = "{filename_base}.srm"
+var _state_template: String = "{filename_base}.state"
+var _last_launch_path: String = LAST_LAUNCH_PATH_DEFAULT
+
+# Active HTTPRequest for the post-launch upload (created on demand in _ready()).
+# One-shot: freed in its own completion callback.
+var _save_upload_request: HTTPRequest = null
 
 var _tab_buttons: Array[Button] = []
 var _tab_codes: Array[String] = []     # parallels _tab_buttons; either system name or TAB_*
@@ -82,6 +104,7 @@ var _pending_rom: Dictionary = {}
 
 func _ready() -> void:
 	_load_settings()
+	_check_pending_save_upload()
 	_build_tabs()
 	_build_cells()
 	_load_catalog_from_cache()
@@ -120,17 +143,79 @@ func _load_settings() -> void:
 		_launch_cmd_template = "retroarch -L {core_path}/{core_name}_libretro.so \"{rom}\""
 		_cache_path = "user://catalog.json"
 		_auto_refresh = true
+		_local_save_dir_template = "/mnt/sdcard/ROMs/{system}"
+		_srm_template = "{filename_base}.srm"
+		_state_template = "{filename_base}.state"
+		_last_launch_path = LAST_LAUNCH_PATH_DEFAULT
+	else:
+		_server_url = cfg.get_value("net", "server_url", "http://192.168.0.33:8444")
+		_roms_dir_template = cfg.get_value("storage", "roms_dir", "/mnt/sdcard/ROMs/{system}")
+		_core_path = cfg.get_value("launch", "core_path", "/usr/lib/libretro")
+		_launch_cmd_template = cfg.get_value(
+			"launch", "launch_cmd",
+			"retroarch -L {core_path}/{core_name}_libretro.so \"{rom}\""
+		)
+		_cache_path = cfg.get_value("catalog", "cache_path", "user://catalog.json")
+		_auto_refresh = cfg.get_value("catalog", "auto_refresh", true)
+		_local_save_dir_template = cfg.get_value(
+			"saves", "local_save_dir", "/mnt/sdcard/ROMs/{system}"
+		)
+		_srm_template = cfg.get_value("saves", "srm_template", "{filename_base}.srm")
+		_state_template = cfg.get_value("saves", "state_template", "{filename_base}.state")
+		_last_launch_path = cfg.get_value(
+			"saves", "last_launch_path", LAST_LAUNCH_PATH_DEFAULT
+		)
+	_resolve_device_id(cfg)
+	print(LOG_PREFIX, " server=", _server_url, " cache=", _cache_path,
+		" auto_refresh=", _auto_refresh, " device_id=", _device_id)
+
+
+# Resolve device_id with this precedence:
+#   1. [device] id in settings.cfg (non-empty)
+#   2. $HOSTNAME env (set by stock Anbernic init scripts)
+#   3. user://device_id.txt — generated UUIDv4 on first run, persisted forever.
+# Documented in CLAUDE.md gotcha: device has no hwid tool, so this is the layering.
+func _resolve_device_id(cfg: ConfigFile) -> void:
+	var explicit: String = String(cfg.get_value("device", "id", "")).strip_edges()
+	if explicit != "":
+		_device_id = explicit
 		return
-	_server_url = cfg.get_value("net", "server_url", "http://192.168.0.33:8444")
-	_roms_dir_template = cfg.get_value("storage", "roms_dir", "/mnt/sdcard/ROMs/{system}")
-	_core_path = cfg.get_value("launch", "core_path", "/usr/lib/libretro")
-	_launch_cmd_template = cfg.get_value(
-		"launch", "launch_cmd",
-		"retroarch -L {core_path}/{core_name}_libretro.so \"{rom}\""
-	)
-	_cache_path = cfg.get_value("catalog", "cache_path", "user://catalog.json")
-	_auto_refresh = cfg.get_value("catalog", "auto_refresh", true)
-	print(LOG_PREFIX, " server=", _server_url, " cache=", _cache_path, " auto_refresh=", _auto_refresh)
+	var env_host: String = OS.get_environment("HOSTNAME").strip_edges()
+	if env_host != "":
+		_device_id = env_host
+		return
+	if FileAccess.file_exists(DEVICE_ID_FILE):
+		var f := FileAccess.open(DEVICE_ID_FILE, FileAccess.READ)
+		if f != null:
+			var stored := f.get_as_text().strip_edges()
+			f.close()
+			if stored != "":
+				_device_id = stored
+				return
+	var generated := _generate_uuid_v4()
+	_device_id = generated
+	var f := FileAccess.open(DEVICE_ID_FILE, FileAccess.WRITE)
+	if f != null:
+		f.store_string(generated)
+		f.close()
+	print(LOG_PREFIX, " generated new device_id=", generated)
+
+
+# Minimal RFC 4122 v4 (random) UUID. Godot has no UUID built-in.
+func _generate_uuid_v4() -> String:
+	var rng := RandomNumberGenerator.new()
+	rng.randomize()
+	var b := PackedByteArray()
+	b.resize(16)
+	for i in 16:
+		b[i] = rng.randi() & 0xFF
+	# Set version (4) and variant (10xx).
+	b[6] = (b[6] & 0x0F) | 0x40
+	b[8] = (b[8] & 0x3F) | 0x80
+	return "%02x%02x%02x%02x-%02x%02x-%02x%02x-%02x%02x-%02x%02x%02x%02x%02x%02x" % [
+		b[0], b[1], b[2], b[3], b[4], b[5], b[6], b[7],
+		b[8], b[9], b[10], b[11], b[12], b[13], b[14], b[15],
+	]
 
 
 # ─── Tabs ──────────────────────────────────────────────────────────────────
@@ -565,7 +650,7 @@ func _activate_cell(cell_index: int) -> void:
 		var existing_size := FileAccess.get_size(local_path)
 		if existing_size == file_size:
 			print(LOG_PREFIX, " already cached ", local_path)
-			_launch(row, local_path)
+			_sync_cloud_save_then_launch(row, local_path)
 			return
 
 	DirAccess.make_dir_recursive_absolute(local_path.get_base_dir())
@@ -599,7 +684,140 @@ func _on_download_completed(result: int, code: int, _headers: PackedStringArray,
 		return
 	var local_path := _download_path
 	_download_request = null
-	_launch(_pending_rom, local_path)
+	_sync_cloud_save_then_launch(_pending_rom, local_path)
+
+
+# Phase 3.6 save-state sync — pre-launch side.
+#
+# Before launching the emulator, fetch any cloud save from
+# /api/saves/{device_id}/{rom_id} and write it to the device's retroarch save
+# path. The server returns 200 with bytes, or 204 with empty body when no cloud
+# save exists yet (first play). Both 204 and network errors are tolerated
+# silently — the emulator just runs without a synced save.
+#
+# After the (best-effort) cloud sync, we persist {rom_id, rom_title, save_path,
+# device_id} to user://last_launch.json, THEN quit(43). On the next Godot boot,
+# _check_pending_save_upload() reads it back and uploads the local save file
+# (whichever of .srm/.state exists) — also best-effort.
+func _sync_cloud_save_then_launch(row: Dictionary, local_path: String) -> void:
+	# Compute the two candidate save paths retroarch will use for this ROM.
+	var save_paths := _compute_local_save_paths(row, local_path)
+	# Persist launch context BEFORE we fire the cloud fetch — if the network
+	# hangs or Godot is killed mid-fetch, we still want the post-exit upload to
+	# find this file on next boot. (Cloud download goes to save_paths[0].)
+	_write_last_launch(row, save_paths)
+	_fetch_cloud_save(row, save_paths)
+
+
+# Compute the device-local save file paths for this ROM.
+# Returns [srm_path, state_path]. Both use _local_save_dir_template.
+func _compute_local_save_paths(row: Dictionary, local_path: String) -> PackedStringArray:
+	var sys := String(row.get("system", ""))
+	var filename := String(row.get("filename", local_path.get_file()))
+	var filename_base := filename.get_basename()
+	var save_dir := _local_save_dir_template.replace("{system}", sys)
+	var srm_name := _srm_template.replace("{filename_base}", filename_base)
+	var state_name := _state_template.replace("{filename_base}", filename_base)
+	var srm_path := save_dir.rstrip("/") + "/" + srm_name
+	var state_path := save_dir.rstrip("/") + "/" + state_name
+	return PackedStringArray([srm_path, state_path])
+
+
+func _fetch_cloud_save(row: Dictionary, save_paths: PackedStringArray) -> void:
+	var rom_id := int(row.get("id", 0))
+	if rom_id <= 0 or _device_id == "":
+		print(LOG_PREFIX, " cloud save skipped: rom_id=", rom_id, " device_id=\"", _device_id, "\"")
+		_do_launch(row)
+		return
+	var req := HTTPRequest.new()
+	req.use_threads = true
+	add_child(req)
+	# Stash on metadata so the callback can find save_paths.
+	req.set_meta("save_paths", save_paths)
+	req.set_meta("row", row)
+	req.request_completed.connect(_on_cloud_save_fetched)
+	var url := "%s/api/saves/%s/%d" % [_server_url, _device_id.uri_encode(), rom_id]
+	print(LOG_PREFIX, " GET cloud save ", url)
+	var err := req.request(url)
+	if err != OK:
+		print(LOG_PREFIX, " cloud save request err ", err)
+		req.queue_free()
+		_do_launch(row)
+
+
+func _on_cloud_save_fetched(result: int, code: int, _headers: PackedStringArray, body: PackedByteArray) -> void:
+	var req: HTTPRequest = get_child(get_child_count() - 1)  # safe-ish; we just added it
+	# Find the request by walking children — needed because we don't keep a ref.
+	# (Simpler than a member var: this is fire-once, low-frequency.)
+	for c in get_children():
+		if c is HTTPRequest and c.has_meta("save_paths"):
+			req = c
+			break
+	if req == null:
+		push_warning(LOG_PREFIX, " cloud save callback couldn't find its request")
+		return
+	var save_paths: PackedStringArray = req.get_meta("save_paths", PackedStringArray())
+	var row: Dictionary = req.get_meta("row", {})
+	req.queue_free()
+	if result != HTTPRequest.RESULT_SUCCESS:
+		# Network error — tolerate, just launch without cloud save.
+		print(LOG_PREFIX, " cloud save fetch failed (result=", result, ") — launching anyway")
+		_do_launch(row)
+		return
+	if code == 204:
+		print(LOG_PREFIX, " no cloud save yet (204) — launching")
+		_do_launch(row)
+		return
+	if code != 200:
+		print(LOG_PREFIX, " cloud save fetch unexpected code=", code, " — launching anyway")
+		_do_launch(row)
+		return
+	if body.is_empty():
+		print(LOG_PREFIX, " cloud save 200 with empty body — launching")
+		_do_launch(row)
+		return
+	# Write the cloud save to save_paths[0] (.srm). Retroarch will read SRAM
+	# from here on launch. We do NOT touch save_paths[1] (.state) — savestate
+	# slots are left to retroarch's own bookkeeping.
+	if save_paths.size() < 1:
+		_do_launch(row)
+		return
+	var srm_path: String = save_paths[0]
+	DirAccess.make_dir_recursive_absolute(srm_path.get_base_dir())
+	var f := FileAccess.open(srm_path, FileAccess.WRITE)
+	if f == null:
+		push_warning(LOG_PREFIX, " could not open local save for write: ", srm_path)
+		_do_launch(row)
+		return
+	f.store_buffer(body)
+	f.close()
+	print(LOG_PREFIX, " cloud save restored → ", srm_path, " (", body.size(), " bytes)")
+	_do_launch(row)
+
+
+func _write_last_launch(row: Dictionary, save_paths: PackedStringArray) -> void:
+	var payload := {
+		"rom_id": int(row.get("id", 0)),
+		"rom_title": String(row.get("title", "")),
+		"system": String(row.get("system", "")),
+		"device_id": _device_id,
+		"save_paths": save_paths,
+	}
+	var f := FileAccess.open(_last_launch_path, FileAccess.WRITE)
+	if f == null:
+		push_warning(LOG_PREFIX, " could not write last_launch to ", _last_launch_path)
+		return
+	f.store_string(JSON.stringify(payload))
+	f.close()
+
+
+func _do_launch(row: Dictionary) -> void:
+	# Re-resolve local_path from the row — row alone is enough for the launch.
+	var sys := String(row.get("system", ""))
+	var filename := String(row.get("filename", ""))
+	var roms_dir := _roms_dir_template.replace("{system}", sys)
+	var local_path := roms_dir.rstrip("/") + "/" + filename
+	_launch(row, local_path)
 
 
 func _launch(row: Dictionary, local_path: String) -> void:
@@ -626,6 +844,133 @@ func _launch(row: Dictionary, local_path: String) -> void:
 		OS.execute("chmod", ["0755", LAUNCH_SCRIPT_PATH])
 	print(LOG_PREFIX, " wrote launch script, quitting with 43")
 	get_tree().quit(43)
+
+
+# ─── Save-state sync — post-exit upload (next Godot boot) ──────────────────
+#
+# Called once at the top of _ready(). If user://last_launch.json exists, this
+# Godot process is the post-emulator-exit boot, and we should upload the local
+# save file (whichever of .srm/.state exists and is non-empty) back to the
+# server, then delete the marker so it doesn't fire twice.
+#
+# Failure modes are tolerated silently — the UI must not block on the network.
+func _check_pending_save_upload() -> void:
+	if not FileAccess.file_exists(_last_launch_path):
+		return
+	var f := FileAccess.open(_last_launch_path, FileAccess.READ)
+	if f == null:
+		push_warning(LOG_PREFIX, " last_launch exists but unreadable")
+		return
+	var txt := f.get_as_text()
+	f.close()
+	var json := JSON.new()
+	if json.parse(txt) != OK:
+		push_warning(LOG_PREFIX, " last_launch JSON parse error — discarding")
+		_delete_last_launch()
+		return
+	var data = json.data
+	if typeof(data) != TYPE_DICTIONARY:
+		push_warning(LOG_PREFIX, " last_launch not a dict — discarding")
+		_delete_last_launch()
+		return
+	var rom_id := int(data.get("rom_id", 0))
+	var device_id := String(data.get("device_id", ""))
+	var save_paths_var = data.get("save_paths", [])
+	if rom_id <= 0 or device_id == "":
+		print(LOG_PREFIX, " last_launch missing rom_id/device_id — discarding")
+		_delete_last_launch()
+		return
+	var save_paths: PackedStringArray = PackedStringArray()
+	if typeof(save_paths_var) == TYPE_ARRAY:
+		for p in save_paths_var:
+			save_paths.append(String(p))
+	# Pick the first existing non-empty save file. .srm (battery/SRAM) preferred.
+	var upload_path := ""
+	for p in save_paths:
+		var ps: String = String(p)
+		if ps == "":
+			continue
+		if FileAccess.file_exists(ps):
+			var sz := FileAccess.get_size(ps)
+			if sz > 0 and sz <= SAVE_UPLOAD_MAX_BYTES:
+				upload_path = ps
+				break
+			elif sz > SAVE_UPLOAD_MAX_BYTES:
+				push_warning(LOG_PREFIX, " save file too large (", sz, " > ",
+					SAVE_UPLOAD_MAX_BYTES, "): ", ps)
+	if upload_path == "":
+		print(LOG_PREFIX, " no local save to upload after launch — discarding marker")
+		_delete_last_launch()
+		return
+	_start_save_upload(device_id, rom_id, upload_path)
+
+
+func _start_save_upload(device_id: String, rom_id: int, upload_path: String) -> void:
+	var f := FileAccess.open(upload_path, FileAccess.READ)
+	if f == null:
+		push_warning(LOG_PREFIX, " could not reopen save for upload: ", upload_path)
+		_delete_last_launch()
+		return
+	var body := f.get_buffer(SAVE_UPLOAD_MAX_BYTES + 1)
+	f.close()
+	if body.size() > SAVE_UPLOAD_MAX_BYTES:
+		push_warning(LOG_PREFIX, " save grew past cap during upload (", body.size(), ") — skipping")
+		_delete_last_launch()
+		return
+	if _save_upload_request != null:
+		_save_upload_request.queue_free()
+		_save_upload_request = null
+	var req := HTTPRequest.new()
+	req.use_threads = true
+	add_child(req)
+	_save_upload_request = req
+	# We use a multipart/form-data PUT because the server expects UploadFile
+	# (FastAPI File(...)) under the form field "file".
+	var boundary := "----slothos-boundary-%d" % Time.get_ticks_msec()
+	var mime := "application/octet-stream"
+	var body_buf := PackedByteArray()
+	var enc := func(s: String) -> PackedByteArray: return s.to_utf8_buffer()
+	body_buf.append_array(enc("--%s\r\n" % boundary))
+	body_buf.append_array(enc(
+		"Content-Disposition: form-data; name=\"file\"; filename=\"save\"\r\n"
+	))
+	body_buf.append_array(enc("Content-Type: %s\r\n\r\n" % mime))
+	body_buf.append_array(body)
+	body_buf.append_array(enc("\r\n--%s--\r\n" % boundary))
+	var headers := PackedStringArray([
+		"Content-Type: multipart/form-data; boundary=%s" % boundary,
+		"Content-Length: %d" % body_buf.size(),
+	])
+	req.request_completed.connect(_on_save_uploaded)
+	var url := "%s/api/saves/%s/%d" % [_server_url, device_id.uri_encode(), rom_id]
+	print(LOG_PREFIX, " PUT save upload ", url, " (", body.size(), " bytes from ", upload_path, ")")
+	var err := req.request(url, headers, HTTPClient.METHOD_PUT, body_buf)
+	if err != OK:
+		push_warning(LOG_PREFIX, " save upload request err ", err)
+		req.queue_free()
+		_save_upload_request = null
+		_delete_last_launch()
+
+
+func _on_save_uploaded(result: int, code: int, _headers: PackedStringArray, _body: PackedByteArray) -> void:
+	if _save_upload_request != null:
+		_save_upload_request.queue_free()
+		_save_upload_request = null
+	# Always delete the marker — a failed upload is not retried automatically.
+	# Rationale: device may be offline (no network at this boot), and we don't
+	# want a stale marker to retry forever on every subsequent boot against a
+	# save that may have already been overwritten locally.
+	if result != HTTPRequest.RESULT_SUCCESS or (code != 200 and code != 413):
+		print(LOG_PREFIX, " save upload tolerated failure (result=", result,
+			" code=", code, ") — marker deleted")
+	else:
+		print(LOG_PREFIX, " save upload ok (code=", code, ")")
+	_delete_last_launch()
+
+
+func _delete_last_launch() -> void:
+	if FileAccess.file_exists(_last_launch_path):
+		DirAccess.remove_absolute(_last_launch_path)
 
 
 func _show_status(msg: String) -> void:
