@@ -15,19 +15,18 @@ extends Control
 
 const LOG_PREFIX := "slothos-search:"
 
-const PAGE_ROWS := 3
 const KB_ROWS := [["Q","W","E","R","T","Y","U","I","O","P"],
 				  ["A","S","D","F","G","H","J","K","L","⌫"],
 				  ["Z","X","C","V","B","N","M",".","_","↵"]]
 
-@onready var top_bar: HBoxContainer = $TopBar
-@onready var query_label: Label = $TopBar/QueryLabel
-@onready var go_button: Button = $TopBar/GoButton
+@onready var top_bar: HBoxContainer = $Margin/Column/TopBar
+@onready var query_label: Label = $Margin/Column/TopBar/QueryLabel
+@onready var go_button: Button = $Margin/Column/TopBar/GoButton
 @onready var hidden_edit: LineEdit = $HiddenEdit
-@onready var keyboard: GridContainer = $Keyboard
-@onready var page_header: Label = $PageHeader
-@onready var grid: GridContainer = $Grid
-@onready var footer: Label = $Footer
+@onready var keyboard: GridContainer = $Margin/Column/Keyboard
+@onready var page_header: Label = $Margin/Column/PageHeader
+@onready var grid: GridContainer = $Margin/Column/Grid
+@onready var footer: Label = $Margin/Column/Footer
 
 var _server_url: String = ""
 var _auto_search: bool = false
@@ -43,16 +42,14 @@ var _offset: int = 0
 var _cell_index: int = 0
 var _focus_in_kb: bool = true
 
+const GRID_COLUMNS := 3
+const PAGE_SIZE := 18  # 3 cols × 6 rows
+
 var _search_request: HTTPRequest = null
 var _boxart_request: HTTPRequest = null
 var _boxart_cache: Dictionary = {}
 var _boxart_pending_cell: int = -1
 var _boxart_pending_key: String = ""
-
-# Responsive
-var _is_small_screen: bool = true
-var _grid_columns: int = 6
-var _page_size: int = 18
 
 # Auto-search debounce (disabled by default — see settings.cfg).
 var _auto_search_accum: float = 0.0
@@ -62,8 +59,7 @@ var _auto_search_armed: bool = false
 func _ready() -> void:
 	_load_settings()
 	_build_keyboard()
-	_apply_responsive_layout()
-	get_viewport().size_changed.connect(_on_size_changed)
+	_build_cells()
 	go_button.pressed.connect(_submit_search)
 	hidden_edit.text_changed.connect(_on_hidden_edit_changed)
 	hidden_edit.text_submitted.connect(func(_t): _submit_search())
@@ -86,40 +82,10 @@ func _load_settings() -> void:
 	_auto_search = cfg.get_value("catalog", "auto_search", false)
 
 
-# ─── Responsive layout ─────────────────────────────────────────────────────
+# ─── Cells ─────────────────────────────────────────────────────────────────
 
-func _on_size_changed() -> void:
-	_apply_responsive_layout()
-	_render_results()
-
-
-func _apply_responsive_layout() -> void:
-	var sz := get_viewport().get_visible_rect().size
-	_is_small_screen = sz.x < 800
-	_grid_columns = 3 if _is_small_screen else 6
-	_page_size = _grid_columns * PAGE_ROWS
-	grid.columns = _grid_columns
-	_rebuild_cells_if_needed()
-
-	var tex_size := Vector2(140, 200) if _is_small_screen else Vector2(200, 280)
-	var f_title := 12 if _is_small_screen else 16
-	var f_size := 11 if _is_small_screen else 14
-	var f_desc := 10 if _is_small_screen else 12
-	for cell in _cells:
-		RomCell.apply_responsive(cell, tex_size, f_title, f_size, f_desc)
-
-	footer.text = "A:Type/Select   B:Back   ↵:Submit" if _is_small_screen else "Enter:Type   Esc:Back   ↵ cell:Submit"
-
-
-func _rebuild_cells_if_needed() -> void:
-	if _cells.size() == _page_size:
-		return
-	for c in _cells:
-		if c != null and is_instance_valid(c):
-			c.get_parent().remove_child(c)
-			c.queue_free()
-	_cells.clear()
-	for i in _page_size:
+func _build_cells() -> void:
+	for i in PAGE_SIZE:
 		var cell := RomCell.build_cell(grid, i)
 		_cells.append(cell)
 		cell.gui_input.connect(_on_cell_gui_input.bind(i))
@@ -230,7 +196,7 @@ func _input(event: InputEvent) -> void:
 			_move_cell(1, 0)
 			get_viewport().set_input_as_handled()
 		elif event.is_action_pressed("ui_up"):
-			if _cell_index < _grid_columns:
+			if _cell_index < GRID_COLUMNS:
 				_focus_in_kb = true
 				_update_focus_visual()
 			else:
@@ -262,11 +228,11 @@ func _move_cell(dx: int, dy: int) -> void:
 	var visible_count := _items_slice_size()
 	if visible_count == 0:
 		return
-	var col: int = _cell_index % _grid_columns
-	var row: int = _cell_index / _grid_columns
-	var new_col: int = clampi(col + dx, 0, _grid_columns - 1)
-	var new_row: int = clampi(row + dy, 0, maxi(0, (visible_count - 1) / _grid_columns))
-	var new_idx: int = new_row * _grid_columns + new_col
+	var col: int = _cell_index % GRID_COLUMNS
+	var row: int = _cell_index / GRID_COLUMNS
+	var new_col: int = clampi(col + dx, 0, GRID_COLUMNS - 1)
+	var new_row: int = clampi(row + dy, 0, maxi(0, (visible_count - 1) / GRID_COLUMNS))
+	var new_idx: int = new_row * GRID_COLUMNS + new_col
 	if new_idx >= visible_count:
 		new_idx = visible_count - 1
 	_cell_index = new_idx
@@ -307,7 +273,7 @@ func _submit_search() -> void:
 	_search_request.use_threads = true
 	add_child(_search_request)
 	_search_request.request_completed.connect(_on_search_completed)
-	var payload := JSON.stringify({"query": q, "limit": _page_size * 2})
+	var payload := JSON.stringify({"query": q, "limit": PAGE_SIZE * 2})
 	var headers := PackedStringArray(["Content-Type: application/json"])
 	page_header.text = "Searching \"%s\"…" % q
 	print(LOG_PREFIX, " POST /api/search ", payload)
@@ -345,19 +311,19 @@ func _render_results() -> void:
 	if _results.is_empty():
 		page_header.text = "No matches for \"%s\"" % _query if _query != "" else "Type to search"
 		return
-	var page_end := mini(_offset + _page_size, _total)
+	var page_end := mini(_offset + PAGE_SIZE, _total)
 	for i in range(_offset, page_end):
 		var cell_idx := i - _offset
 		var row: Dictionary = _results[i]
-		RomCell.populate_cell(_cells[cell_idx], row, not _is_small_screen)
-	var page_num := (_offset / _page_size) + 1
-	var total_pages := maxi(1, ceili(float(_total) / float(_page_size)))
+		RomCell.populate_cell(_cells[cell_idx], row, false)
+	var page_num := (_offset / PAGE_SIZE) + 1
+	var total_pages := maxi(1, ceili(float(_total) / float(PAGE_SIZE)))
 	page_header.text = "Page %d/%d · %d results for \"%s\"" % [page_num, total_pages, _total, _query]
 	_update_focus_visual()
 
 
 func _items_slice_size() -> int:
-	return mini(_page_size, maxi(0, _total - _offset))
+	return mini(PAGE_SIZE, maxi(0, _total - _offset))
 
 
 # ─── Boxart lazy-load ──────────────────────────────────────────────────────

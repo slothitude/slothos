@@ -6,10 +6,9 @@
 ## the cell panel and exposes helpers to mutate its children.
 ##
 ## Cell layout (indices in vbox.get_child()):
-##   0 — TextureRect (boxart)
-##   1 — Label       (title)
-##   2 — Label       (size)
-##   3 — Label       (description, optional — only visible when populated)
+##   0 — AspectRatioContainer (ratio 0.75, holds the boxart TextureRect)
+##   1 — Label (title)
+##   2 — Label (size)
 class_name RomCell
 extends RefCounted
 
@@ -29,6 +28,7 @@ static func format_size(bytes: int) -> String:
 
 static func build_cell(parent: GridContainer, cell_index: int) -> PanelContainer:
 	var cell := PanelContainer.new()
+	cell.custom_minimum_size = Vector2(180, 0)
 
 	var focus_sb := StyleBoxFlat.new()
 	focus_sb.bg_color = Color(0.10, 0.25, 0.40, 0.85)
@@ -48,36 +48,34 @@ static func build_cell(parent: GridContainer, cell_index: int) -> PanelContainer
 	vbox.add_theme_constant_override("separation", 4)
 	cell.add_child(vbox)
 
+	var aspect := AspectRatioContainer.new()
+	aspect.ratio = 0.75  # 3:4 portrait box art
+	aspect.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	aspect.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	vbox.add_child(aspect)
+
 	var tex := TextureRect.new()
-	tex.custom_minimum_size = Vector2(140, 200)
-	tex.expand_mode = TextureRect.EXPAND_FIT_WIDTH_PROPORTIONAL
-	tex.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
-	vbox.add_child(tex)
+	tex.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	tex.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_COVERED
+	tex.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	tex.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	aspect.add_child(tex)
 
 	var title := Label.new()
 	title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	title.vertical_alignment = VERTICAL_ALIGNMENT_TOP
 	title.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	title.custom_minimum_size = Vector2(0, 32)
+	title.custom_minimum_size = Vector2(0, 22)
 	title.add_theme_font_size_override("font_size", 12)
 	title.add_theme_color_override("font_color", Color(0.92, 0.95, 1, 1))
 	vbox.add_child(title)
 
 	var size_lbl := Label.new()
 	size_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	size_lbl.custom_minimum_size = Vector2(0, 14)
 	size_lbl.add_theme_font_size_override("font_size", 11)
 	size_lbl.add_theme_color_override("font_color", Color(0.7, 0.85, 1, 0.6))
 	vbox.add_child(size_lbl)
-
-	var desc_lbl := Label.new()
-	desc_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	desc_lbl.vertical_alignment = VERTICAL_ALIGNMENT_TOP
-	desc_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	desc_lbl.custom_minimum_size = Vector2(0, 28)
-	desc_lbl.add_theme_font_size_override("font_size", 10)
-	desc_lbl.add_theme_color_override("font_color", Color(0.75, 0.8, 0.9, 0.7))
-	desc_lbl.visible = false
-	vbox.add_child(desc_lbl)
 
 	cell.set_meta(META_INDEX, cell_index)
 	parent.add_child(cell)
@@ -85,55 +83,35 @@ static func build_cell(parent: GridContainer, cell_index: int) -> PanelContainer
 
 
 static func populate_cell(
-	cell: PanelContainer, row: Dictionary, show_description: bool
+	cell: PanelContainer, row: Dictionary, _show_description: bool
 ) -> void:
 	cell.set_meta(META_ROW, row)
 	var vbox: VBoxContainer = cell.get_child(0)
-	var _tex: TextureRect = vbox.get_child(0)
 	var title: Label = vbox.get_child(1)
 	var size_lbl: Label = vbox.get_child(2)
-	var desc_lbl: Label = vbox.get_child(3)
-
 	title.text = String(row.get("title", ""))
 	size_lbl.text = format_size(int(row.get("file_size", 0)))
-
-	var desc := String(row.get("description", ""))
-	if show_description and desc != "":
-		desc_lbl.text = desc
-		desc_lbl.visible = true
-	else:
-		desc_lbl.text = ""
-		desc_lbl.visible = false
 	cell.visible = true
 
 
 static func clear_cell(cell: PanelContainer) -> void:
 	cell.remove_meta(META_ROW)
 	var vbox: VBoxContainer = cell.get_child(0)
-	var tex: TextureRect = vbox.get_child(0)
+	var aspect: AspectRatioContainer = vbox.get_child(0)
+	var tex: TextureRect = aspect.get_child(0)
 	var title: Label = vbox.get_child(1)
 	var size_lbl: Label = vbox.get_child(2)
-	var desc_lbl: Label = vbox.get_child(3)
 	tex.texture = null
 	title.text = ""
 	size_lbl.text = ""
-	desc_lbl.text = ""
-	desc_lbl.visible = false
 	cell.visible = false
 
 
 static func get_texture_rect(cell: PanelContainer) -> TextureRect:
-	return cell.get_child(0).get_child(0) as TextureRect
+	var vbox: VBoxContainer = cell.get_child(0)
+	var aspect: AspectRatioContainer = vbox.get_child(0)
+	return aspect.get_child(0) as TextureRect
 
 
 static func set_boxart(cell: PanelContainer, tex: Texture2D) -> void:
 	get_texture_rect(cell).texture = tex
-
-
-static func apply_responsive(cell: PanelContainer, tex_size: Vector2, font_title: int, font_size: int, font_desc: int) -> void:
-	var vbox: VBoxContainer = cell.get_child(0)
-	var tex: TextureRect = vbox.get_child(0)
-	tex.custom_minimum_size = tex_size
-	vbox.get_child(1).add_theme_font_size_override("font_size", font_title)
-	vbox.get_child(2).add_theme_font_size_override("font_size", font_size)
-	vbox.get_child(3).add_theme_font_size_override("font_size", font_desc)

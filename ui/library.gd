@@ -6,8 +6,8 @@ extends Control
 ## Refresh button forces a full re-fetch. The ⌕ tab hands off to the dedicated
 ## search scene (search.tscn); search.gd owns the query UI + /api/search call.
 ##
-## Layout is responsive: 640×480 (RG35XX H, gamepad-only) gets 3 columns; larger
-## viewports (Rog Ally / desktop, ≥800 px wide) get 6 columns and bigger cells.
+## Layout is container-driven (VBox + MarginContainer) pinned to the 640×480
+## viewport (RG35XX H, gamepad-only). 3 columns, fixed page size.
 
 const LOG_PREFIX := "slothos-lib:"
 
@@ -29,16 +29,18 @@ const CORE_NAMES := {
 
 const LAUNCH_SCRIPT_PATH := "/tmp/slothos-launch-game.sh"
 
-const PAGE_ROWS := 3   # rows visible per page; columns scale with viewport
+const PAGE_ROWS := 3
+const GRID_COLUMNS := 3
+const PAGE_SIZE := PAGE_ROWS * GRID_COLUMNS  # 9
 
-@onready var system_tabs: HBoxContainer = $SystemTabs
-@onready var grid: GridContainer = $Grid
-@onready var page_header: Label = $PageHeader
-@onready var detail_panel: PanelContainer = $DetailPanel
-@onready var detail_label: Label = $DetailPanel/DetailLabel
-@onready var download_bar: ProgressBar = $DownloadBar
-@onready var download_label: Label = $DownloadLabel
-@onready var footer: Label = $Footer
+@onready var system_tabs: HBoxContainer = $Margin/Column/SystemTabs
+@onready var grid: GridContainer = $Margin/Column/Grid
+@onready var page_header: Label = $Margin/Column/PageHeader
+@onready var detail_panel: PanelContainer = $Margin/Column/DetailPanel
+@onready var detail_label: Label = $Margin/Column/DetailPanel/DetailLabel
+@onready var download_bar: ProgressBar = $Margin/Column/DownloadBar
+@onready var download_label: Label = $Margin/Column/DownloadLabel
+@onready var footer: Label = $Margin/Column/Footer
 
 var _server_url: String = ""
 var _roms_dir_template: String = ""
@@ -77,17 +79,11 @@ var _download_request: HTTPRequest = null
 var _download_path: String = ""
 var _pending_rom: Dictionary = {}
 
-# Responsive state
-var _is_small_screen: bool = true
-var _grid_columns: int = 3
-var _page_size: int = 9
-
 
 func _ready() -> void:
 	_load_settings()
 	_build_tabs()
-	_apply_responsive_layout()
-	get_viewport().size_changed.connect(_on_size_changed)
+	_build_cells()
 	_load_catalog_from_cache()
 	if _catalog_loaded:
 		_apply_system_filter()
@@ -100,42 +96,10 @@ func _ready() -> void:
 	set_process(true)
 
 
-# ─── Responsive layout ─────────────────────────────────────────────────────
+# ─── Cells ─────────────────────────────────────────────────────────────────
 
-func _on_size_changed() -> void:
-	_apply_responsive_layout()
-	_refresh_page()
-
-
-func _apply_responsive_layout() -> void:
-	var sz := get_viewport().get_visible_rect().size
-	_is_small_screen = sz.x < 800
-	_grid_columns = 3 if _is_small_screen else 6
-	_page_size = _grid_columns * PAGE_ROWS
-	grid.columns = _grid_columns
-	_rebuild_cells_if_needed()
-
-	var tex_size := Vector2(140, 200) if _is_small_screen else Vector2(200, 280)
-	var f_title := 12 if _is_small_screen else 16
-	var f_size := 11 if _is_small_screen else 14
-	var f_desc := 10 if _is_small_screen else 12
-	for cell in _cells:
-		RomCell.apply_responsive(cell, tex_size, f_title, f_size, f_desc)
-
-	footer.text = "A:Play   B:Back   L/R:Page" if _is_small_screen else "Enter:Play   Esc:Back   PgUp/PgDn:Page"
-
-
-func _rebuild_cells_if_needed() -> void:
-	# Tear down and rebuild if page capacity changed (viewport resize across breakpoint).
-	if _cells.size() == _page_size:
-		return
-	for c in _cells:
-		if c != null and is_instance_valid(c):
-			c.get_parent().remove_child(c)
-			c.queue_free()
-	_cells.clear()
-	# Hook boxart via per-cell gui_input for mouse clicks.
-	for i in _page_size:
+func _build_cells() -> void:
+	for i in PAGE_SIZE:
 		var cell := RomCell.build_cell(grid, i)
 		_cells.append(cell)
 		cell.gui_input.connect(_on_cell_gui_input.bind(i))
@@ -338,12 +302,12 @@ func _refresh_page() -> void:
 	if _items.is_empty():
 		page_header.text = "No ROMs" if _system_filter == "" else "No %s ROMs" % _system_filter.to_upper()
 		return
-	var page_end := mini(_offset + _page_size, _total)
+	var page_end := mini(_offset + PAGE_SIZE, _total)
 	for i in range(_offset, page_end):
 		var cell_idx := i - _offset
 		var row: Dictionary = _items[i]
 		var cell: PanelContainer = _cells[cell_idx]
-		RomCell.populate_cell(cell, row, not _is_small_screen)
+		RomCell.populate_cell(cell, row, false)
 	_show_page_header()
 	_cell_index = 0
 	_focus_in_tabs = false
@@ -351,15 +315,15 @@ func _refresh_page() -> void:
 
 
 func _show_page_header() -> void:
-	var page_num := (_offset / _page_size) + 1
-	var total_pages := maxi(1, ceili(float(_total) / float(_page_size)))
+	var page_num := (_offset / PAGE_SIZE) + 1
+	var total_pages := maxi(1, ceili(float(_total) / float(PAGE_SIZE)))
 	var first := _offset + 1
 	var last := mini(_offset + _items_slice_size(), _total)
 	page_header.text = "Page %d/%d · Showing %d–%d of %d" % [page_num, total_pages, first, last, _total]
 
 
 func _items_slice_size() -> int:
-	return mini(_page_size, maxi(0, _total - _offset))
+	return mini(PAGE_SIZE, maxi(0, _total - _offset))
 
 
 # ─── Boxart lazy-load ──────────────────────────────────────────────────────
@@ -455,7 +419,7 @@ func _input(event: InputEvent) -> void:
 			_move_cell(0, -1)
 			get_viewport().set_input_as_handled()
 		elif event.is_action_pressed("ui_down"):
-			if _cell_index < _grid_columns:
+			if _cell_index < GRID_COLUMNS:
 				_focus_in_tabs = true
 				_update_focus_visual()
 			else:
@@ -491,11 +455,11 @@ func _move_cell(dx: int, dy: int) -> void:
 	var visible_count := _items_slice_size()
 	if visible_count == 0:
 		return
-	var col: int = _cell_index % _grid_columns
-	var row: int = _cell_index / _grid_columns
-	var new_col: int = clampi(col + dx, 0, _grid_columns - 1)
-	var new_row: int = clampi(row + dy, 0, maxi(0, (visible_count - 1) / _grid_columns))
-	var new_idx: int = new_row * _grid_columns + new_col
+	var col: int = _cell_index % GRID_COLUMNS
+	var row: int = _cell_index / GRID_COLUMNS
+	var new_col: int = clampi(col + dx, 0, GRID_COLUMNS - 1)
+	var new_row: int = clampi(row + dy, 0, maxi(0, (visible_count - 1) / GRID_COLUMNS))
+	var new_idx: int = new_row * GRID_COLUMNS + new_col
 	if new_idx >= visible_count:
 		new_idx = visible_count - 1
 	_cell_index = new_idx
@@ -534,24 +498,24 @@ func _update_detail_panel() -> void:
 	if desc == "":
 		detail_label.text = header
 	else:
-		# Cap description length so the panel doesn't overflow on small screens.
-		var cap := 80 if _is_small_screen else 240
+		# Cap description length so the panel doesn't overflow.
+		var cap := 80
 		if desc.length() > cap:
 			desc = desc.substr(0, cap - 1) + "…"
 		detail_label.text = header + "\n" + desc
 
 
 func _next_page() -> void:
-	if _offset + _page_size >= _total:
+	if _offset + PAGE_SIZE >= _total:
 		return
-	_offset += _page_size
+	_offset += PAGE_SIZE
 	_refresh_page()
 
 
 func _prev_page() -> void:
 	if _offset == 0:
 		return
-	_offset = maxi(0, _offset - _page_size)
+	_offset = maxi(0, _offset - PAGE_SIZE)
 	_refresh_page()
 
 
