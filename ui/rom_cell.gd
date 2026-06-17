@@ -112,4 +112,12 @@ static func get_texture_rect(cell: PanelContainer) -> TextureRect:
 
 
 static func set_boxart(cell: PanelContainer, tex: Texture2D) -> void:
-	get_texture_rect(cell).texture = tex
+	var tr := get_texture_rect(cell)
+	# DIAGNOSTIC: confirm set_boxart is reached + capture post-set rect size.
+	print("slothos-romcell: set_boxart cell_meta_idx=", cell.get_meta(META_INDEX, -1),
+		" tex=", tex, " pre_rect_size=", tr.size, " pre_rect_visible=", tr.visible,
+		" pre_rect_modulate=", tr.modulate, " expand_mode=", tr.expand_mode,
+		" stretch_mode=", tr.stretch_mode)
+	tr.texture = tex
+	# Force a re-measure so the rect picks up the texture on Godot 4.5.
+	tr.update_minimum_size()

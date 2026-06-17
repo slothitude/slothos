@@ -606,14 +606,16 @@ func _input(event: InputEvent) -> void:
 			_move_cell(1, 0)
 			_mark_input_handled()
 		elif event.is_action_pressed("ui_up"):
-			_move_cell(0, -1)
-			_mark_input_handled()
-		elif event.is_action_pressed("ui_down"):
+			# Top row → tabs are above the grid, so up from row 0 hands focus up.
 			if _cell_index < GRID_COLUMNS:
 				_focus_in_tabs = true
 				_update_focus_visual()
 			else:
-				_move_cell(0, 1)
+				_move_cell(0, -1)
+			_mark_input_handled()
+		elif event.is_action_pressed("ui_down"):
+			# Bottom row → no row below; _move_cell's clamp makes this a no-op.
+			_move_cell(0, 1)
 			_mark_input_handled()
 		elif event.is_action_pressed("ui_accept"):
 			_activate_cell(_cell_index)
