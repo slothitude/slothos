@@ -145,11 +145,11 @@ func _load_settings() -> void:
 	var cfg := ConfigFile.new()
 	var err := cfg.load("res://settings.cfg")
 	if err != OK:
-		push_warning(LOG_PREFIX, " settings.cfg load err=", err, " — using hard-coded fallback")
+		push_warning(LOG_PREFIX, " settings.cfg load err=", err, " - using hard-coded fallback")
 		_server_url = "http://192.168.0.33:8444"
 		_roms_dir_template = "/mnt/sdcard/ROMs/{system}"
-		_core_path = "/usr/lib/libretro"
-		_launch_cmd_template = "retroarch -L {core_path}/{core_name}_libretro.so \"{rom}\""
+		_core_path = "/mnt/vendor/deep/retro/cores"
+		_launch_cmd_template = "/mnt/vendor/deep/retro/retroarch -L {core_path}/{core_name}_libretro.so \"{rom}\""
 		_cache_path = "user://catalog.json"
 		_auto_refresh = true
 		_local_save_dir_template = "/mnt/sdcard/ROMs/{system}"
@@ -159,10 +159,10 @@ func _load_settings() -> void:
 	else:
 		_server_url = cfg.get_value("net", "server_url", "http://192.168.0.33:8444")
 		_roms_dir_template = cfg.get_value("storage", "roms_dir", "/mnt/sdcard/ROMs/{system}")
-		_core_path = cfg.get_value("launch", "core_path", "/usr/lib/libretro")
+		_core_path = cfg.get_value("launch", "core_path", "/mnt/vendor/deep/retro/cores")
 		_launch_cmd_template = cfg.get_value(
 			"launch", "launch_cmd",
-			"retroarch -L {core_path}/{core_name}_libretro.so \"{rom}\""
+			"/mnt/vendor/deep/retro/retroarch -L {core_path}/{core_name}_libretro.so \"{rom}\""
 		)
 		_cache_path = cfg.get_value("catalog", "cache_path", "user://catalog.json")
 		_auto_refresh = cfg.get_value("catalog", "auto_refresh", true)
@@ -936,7 +936,11 @@ func _launch(row: Dictionary, local_path: String) -> void:
 		.replace("{core_name}", core_name) \
 		.replace("{rom}", local_path)
 	# Write one-shot launcher (mode 0755). slothos-launch.sh execs it on rc=43.
-	var script := "#!/bin/sh\n# Written by SlothOS library.gd\nexec %s\n" % cmd
+	# LD_LIBRARY_PATH is required by the stock Anbernic retroarch binary at
+	# /mnt/vendor/deep/retro/retroarch (per /mnt/vendor/ctrl/loadapp.sh). Set
+	# here rather than in settings.cfg launch_cmd because the `=` chars in
+	# the value trip Godot's ConfigFile parser.
+	var script := "#!/bin/sh\n# Written by SlothOS library.gd\nexport LD_LIBRARY_PATH=/usr/lib32:/usr/lib:/mnt/vendor/lib\nexec %s\n" % cmd
 	var f := FileAccess.open(LAUNCH_SCRIPT_PATH, FileAccess.WRITE)
 	if f == null:
 		push_error(LOG_PREFIX, " could not write ", LAUNCH_SCRIPT_PATH)
