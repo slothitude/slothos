@@ -56,7 +56,11 @@ static func build_cell(parent: GridContainer, cell_index: int) -> PanelContainer
 	var tex := TextureRect.new()
 	tex.custom_minimum_size = Vector2(130, 80)
 	tex.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
-	tex.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+	# STRETCH_SCALE: just fill the rect. KEEP_ASPECT_CENTERED was producing
+	# 'colored rectangle, no image' on device — either the letterboxed area
+	# was invisible or the centered image rect was mis-computed on 4.5.
+	# Scale is the simplest mode that definitely renders the texture.
+	tex.stretch_mode = TextureRect.STRETCH_SCALE
 	tex.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
 	tex.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	vbox.add_child(tex)

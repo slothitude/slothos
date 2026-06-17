@@ -571,6 +571,12 @@ func _drain_boxart_queue() -> void:
 # ─── Input / navigation ────────────────────────────────────────────────────
 
 func _input(event: InputEvent) -> void:
+	# DIAGNOSTIC (temporary): log all joypad button + axis events so we can
+	# see what the device's L/R triggers and other buttons actually emit.
+	if event is InputEventJoypadButton and event.pressed:
+		print(LOG_PREFIX, " JOYPAD BUTTON btn=", event.button_index, " pressed=", event.pressed)
+	elif event is InputEventJoypadMotion and abs(event.axis_value) > 0.5:
+		print(LOG_PREFIX, " JOYPAD AXIS axis=", event.axis, " value=", event.axis_value)
 	if event.is_action_pressed("ui_cancel"):
 		_mark_input_handled()
 		get_tree().change_scene_to_file("res://main.tscn")
