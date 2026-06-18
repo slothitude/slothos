@@ -1,0 +1,3 @@
+evdev>=1.6
+PyBluez>=0.30
+# dbus-python already installed in stock firmware (3.10.12).
