@@ -11,8 +11,8 @@ Wire layout reminder (see hid_descriptor.py):
     byte 4: hat          (0=N,1=NE,2=E,3=SE,4=S,5=SW,6=W,7=NW,8=release)
     byte 5: X   (left stick X)
     byte 6: Y   (left stick Y)
-    byte 7: Z   (L2 trigger, 0..127)
-    byte 8: Rz  (R2 trigger, 0..127)
+    byte 7: Z   (unused on RG35XX H — no analog triggers; slot stays 0)
+    byte 8: Rz  (unused on RG35XX H — slot stays 0)
     byte 9: Rx  (right stick X)
     byte 10: Ry  (right stick Y)
 
@@ -56,23 +56,27 @@ BUTTON_MAP = {
 # Maps Linux evdev ABS_* code -> offset within the 6-byte axis block.
 # Offsets are relative to the axis block start (NOT absolute report byte).
 # main.py writes to body[4 + offset] — see GameState.set_axis.
-# RG35XX H has no analog sticks (digital D-pad only); axes stay at 0
-# except L2/R2 triggers which emit ABS_RX/ABS_RY on this device.
+#
+# Anbernic RG35XX H non-standard axis mapping (verified via evdev capture
+# 2026-06-18: left-stick wiggle emitted code=2/ABS_Z + code=5/ABS_RZ):
+#   LEFT  stick X = ABS_Z  (code 2)  -> HID offset 0 (X)
+#   LEFT  stick Y = ABS_RZ (code 5)  -> HID offset 1 (Y)
+#   RIGHT stick X = ABS_RX (code 3)  -> HID offset 4 (Rx)
+#   RIGHT stick Y = ABS_RY (code 4)  -> HID offset 5 (Ry)
+# ABS_X/ABS_Y (codes 0/1) are NOT emitted by this device.
+# HID offsets 2 (Z) and 3 (Rz) stay at 0 — RG35XX H has no analog
+# triggers; L2/R2 are buttons only (BTN_TL2/BTN_TR2).
 AXIS_MAP = {
-    e.ABS_X:    0,   # left  stick X (unused on RG35XX H)
-    e.ABS_Y:    1,   # left  stick Y (unused)
-    e.ABS_Z:    2,   # L2 trigger  (a.k.a. ABS_BRAKE on some kernels)
-    e.ABS_RZ:   3,   # R2 trigger  (a.k.a. ABS_GAS)
-    e.ABS_RX:   4,   # right stick X (unused)
-    e.ABS_RY:   5,   # right stick Y (unused)
+    e.ABS_Z:    0,   # LEFT  stick X -> HID X
+    e.ABS_RZ:   1,   # LEFT  stick Y -> HID Y
+    e.ABS_RX:   4,   # RIGHT stick X -> HID Rx
+    e.ABS_RY:   5,   # RIGHT stick Y -> HID Ry
 }
 
-# Some kernels expose the triggers as ABS_BRAKE/GAS instead of ABS_Z/RZ.
-# Treat them as aliases so we don't miss the events.
-AXIS_ALIASES = {
-    e.ABS_BRAKE: e.ABS_Z,
-    e.ABS_GAS:   e.ABS_RZ,
-}
+# Aliases for kernels that expose sticks under non-standard codes. Empty
+# on the RG35XX H — kept as a dict so main.py's `AXIS_ALIASES.get(...)`
+# lookup stays a no-op rather than needing a hasattr guard.
+AXIS_ALIASES = {}
 
 # ---------------------------------------------------------------- D-pad
 # RG35XX H D-pad may come in as a hat (ABS_HAT0X/ABS_HAT0Y) or as 4 discrete
@@ -109,10 +113,10 @@ DPAD_BUTTONS = {
 
 # ---------------------------------------------------------------- normalization
 # evdev axis range -> HID 8-bit signed range.
-# Triggers (L2/R2) come in as 0..255 (or 0..1023); we map to 0..127 so a full
-# press reads as 127 (= max positive in signed 8-bit). Sticks map -32768..32767
-# -> -127..127.
-TRIGGER_AXES = {e.ABS_Z, e.ABS_RZ}
+# Sticks on the RG35XX H are -4096..4096 -> -127..127 around midpoint 0.
+# Empty set: this device has no analog trigger axes (L2/R2 are buttons
+# only). Kept as a set so `code in TRIGGER_AXES` is a clean no-op.
+TRIGGER_AXES = set()
 
 def normalize_axis(evdev_code: int, value: int, dev_info: dict) -> int:
     """Normalize an evdev axis value to a single HID byte.
@@ -141,5 +145,5 @@ def normalize_axis(evdev_code: int, value: int, dev_info: dict) -> int:
 
 
 def button_bit_index(evdev_code: int) -> int:
-    """Return HID button number (1..16) for an evdev BTN_ code, or 0 if unmapped."""
+    """Return HID button number (1..24) for an evdev BTN_ code, or 0 if unmapped."""
     return BUTTON_MAP.get(evdev_code, 0)
