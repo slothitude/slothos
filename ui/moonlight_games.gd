@@ -206,15 +206,15 @@ func _request_boxart_for(cell_index: int) -> void:
 	if abs_idx >= _items.size():
 		return
 	var row: Dictionary = _items[abs_idx]
-	var app_id := row.get("id", "")
-	var cache_key := "moonlight/%s" % str(app_id)
+	var app_id: String = String(row.get("id", ""))
+	var cache_key := "moonlight/%s" % app_id
 	if _boxart_cache.has(cache_key):
 		RomCell.set_boxart(_cells[cell_index], _boxart_cache[cache_key])
 		return
 	RomCell.set_boxart(_cells[cell_index], null)
 	if _is_boxart_pending(cache_key):
 		return
-	var url := "%s/api/moonlight/cover/%s" % [_server_url, str(app_id).uri_encode()]
+	var url := "%s/api/moonlight/cover/%s" % [_server_url, app_id.uri_encode()]
 	_spawn_boxart_request(cell_index, cache_key, str(row.get("name", "")), url)
 
 
@@ -225,14 +225,14 @@ func _prefetch_page_boxarts() -> void:
 		if abs_idx >= _items.size():
 			break
 		var row: Dictionary = _items[abs_idx]
-		var app_id := row.get("id", "")
-		var cache_key := "moonlight/%s" % str(app_id)
+		var app_id: String = String(row.get("id", ""))
+		var cache_key := "moonlight/%s" % app_id
 		if _boxart_cache.has(cache_key):
 			RomCell.set_boxart(_cells[cell_idx], _boxart_cache[cache_key])
 			continue
 		if _is_boxart_pending(cache_key):
 			continue
-		var url := "%s/api/moonlight/cover/%s" % [_server_url, str(app_id).uri_encode()]
+		var url := "%s/api/moonlight/cover/%s" % [_server_url, app_id.uri_encode()]
 		_spawn_boxart_request(cell_idx, cache_key, str(row.get("name", "")), url)
 
 
@@ -468,8 +468,9 @@ func _launch(app_name: String) -> void:
 	#   -width / -height / -fps / -codec / -app  (single dash, no equals)
 	# settings.cfg [moonlight] resolution="WxH" is split here.
 	var parts := _resolution.split("x", false, 1)
-	var w := parts[0] if parts.size() >= 1 else "640"
-	var h := parts[1] if parts.size() >= 2 else "480"
+	# Explicit String type — GDScript can't infer the ternary over array index.
+	var w: String = parts[0] if parts.size() >= 1 else "640"
+	var h: String = parts[1] if parts.size() >= 2 else "480"
 	var script := (
 		"#!/bin/sh\n" +
 		"# Written by SlothOS moonlight_games.gd\n" +

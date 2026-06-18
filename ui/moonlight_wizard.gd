@@ -34,7 +34,8 @@ func _run_moonlight(args: String) -> Array:
 	var cmd := "export LD_LIBRARY_PATH=%s\n%s %s" % [ML_LD_PATH, _binary, args]
 	var out := []
 	var rc := OS.execute("sh", ["-c", cmd], out, true)
-	var txt := (out[0] if out.size() > 0 else "").strip_edges()
+	# Explicit type — GDScript can't infer the ternary (out[] is untyped).
+	var txt: String = (String(out[0]) if out.size() > 0 else "").strip_edges()
 	print(LOG_PREFIX, " exec: ", cmd, " rc=", rc)
 	return [rc, txt]
 
