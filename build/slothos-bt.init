@@ -1,0 +1,69 @@
+#!/bin/bash
+### BEGIN INIT INFO
+# Provides:          slothos-bt
+# Required-Start:    $local_fs $remote_fs
+# Required-Stop:     $local_fs $remote_fs
+# Default-Start:     2 3 4 5
+# Default-Stop:      0 1 6
+# Short-Description: Bring up Realtek BT UART (rtk_hciattach) + BlueZ
+# Description:       SlothOS — provisional init script until we confirm the
+#                    exact stock invocation in /mnt/vendor/ctrl/setBluetooth.sh.
+### END INIT INFO
+#
+# Phase 1 of the RG35XX H BT Controller plan. Edit the RTK_ARGS / UART_DEV
+# constants after probing the device (see CLAUDE.md).
+#
+# Install on device:
+#   scp build/slothos-bt.init root@192.168.0.77:/etc/init.d/slothos-bt
+#   ssh root@192.168.0.77 "chmod +x /etc/init.d/slothos-bt && update-rc.d slothos-bt defaults && systemctl daemon-reload"
+
+UART_DEV=ttyS1
+RTK_ARGS="-n -s 115200 ttyS1 rtk_h5"
+
+. /lib/lsb/init-functions
+
+case "$1" in
+  start)
+    log_daemon_msg "Bringing up Realtek BT UART"
+    # Realtek UART attach — confirmed invocation from /mnt/vendor/ctrl/setBluetooth.sh.
+    # Firmware at /lib/firmware/rtl_bt/rtlbt_fw. -n = don't fork (we background it).
+    if ! pgrep -x rtk_hciattach >/dev/null 2>&1; then
+      setsid /usr/bin/rtk_hciattach ${RTK_ARGS} >/dev/null 2>&1 < /dev/null &
+    fi
+    sleep 2
+    hciconfig hci0 up || true
+    # Match stock: master + auth link mode.
+    hciconfig -a hci0 lm master 2>/dev/null || true
+    hciconfig hci0 auth 2>/dev/null || true
+    # BlueZ is enabled by Phase 1; systemd brings it up after hci0 exists.
+    systemctl start bluetooth || true
+    # Discoverable + pairable so hosts can find us without manual bluetoothctl.
+    bluetoothctl power on >/dev/null 2>&1 || true
+    bluetoothctl discoverable on >/dev/null 2>&1 || true
+    bluetoothctl pairable on >/dev/null 2>&1 || true
+    log_end_msg $?
+    ;;
+  stop)
+    log_daemon_msg "Stopping BlueZ + rtk_hciattach"
+    systemctl stop bluetooth || true
+    pkill -x rtk_hciattach || true
+    log_end_msg $?
+    ;;
+  restart|force-reload)
+    "$0" stop
+    "$0" start
+    ;;
+  status)
+    if pgrep -x rtk_hciattach >/dev/null; then
+      echo "rtk_hciattach: running"
+    else
+      echo "rtk_hciattach: NOT running"
+    fi
+    hciconfig hci0 2>/dev/null || echo "hci0: down"
+    ;;
+  *)
+    echo "Usage: $0 {start|stop|restart|status}"
+    exit 1
+    ;;
+esac
+exit 0
