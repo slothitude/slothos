@@ -571,13 +571,23 @@ func _drain_boxart_queue() -> void:
 # ─── Input / navigation ────────────────────────────────────────────────────
 
 func _input(event: InputEvent) -> void:
-	# DIAGNOSTIC: capture what the device's L/R triggers emit. Per ANBERNIC-keys.cfg,
-	# L1=btn4 L2=btn10 R1=btn5 R2=btn11 (digital buttons, not analog axes).
-	# Keep threshold low (0.1) in case some presses register weak axis motion.
+	# DIAGNOSTIC: log btn 5 presses specifically + whether ui_page_down fires.
 	if event is InputEventJoypadButton and event.pressed:
-		print(LOG_PREFIX, " JOYPAD BUTTON btn=", event.button_index, " pressed=", event.pressed)
-	elif event is InputEventJoypadMotion and abs(event.axis_value) > 0.1:
-		print(LOG_PREFIX, " JOYPAD AXIS axis=", event.axis, " value=", event.axis_value)
+		print(LOG_PREFIX, " JOYPAD BUTTON btn=", event.button_index,
+			" fires_ui_page_down=", event.is_action_pressed("ui_page_down"),
+			" fires_ui_page_up=", event.is_action_pressed("ui_page_up"))
+	# Manual fallback for R2 trigger (axis 5) — action binding alone isn't
+	# reliably firing for some reason on this device.
+	if event is InputEventJoypadMotion and event.axis == 5 and event.axis_value > 0.5:
+		print(LOG_PREFIX, " manual R2 trigger detect (axis 5 = ", event.axis_value, ") → page_down")
+		_next_page()
+		_mark_input_handled()
+		return
+	if event is InputEventJoypadMotion and event.axis == 4 and event.axis_value > 0.5:
+		print(LOG_PREFIX, " manual L2 trigger detect (axis 4 = ", event.axis_value, ") → page_up")
+		_prev_page()
+		_mark_input_handled()
+		return
 	if event.is_action_pressed("ui_cancel"):
 		_mark_input_handled()
 		get_tree().change_scene_to_file("res://main.tscn")
