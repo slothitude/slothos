@@ -571,23 +571,21 @@ func _drain_boxart_queue() -> void:
 # ─── Input / navigation ────────────────────────────────────────────────────
 
 func _input(event: InputEvent) -> void:
-	# DIAGNOSTIC: log btn 5 presses specifically + whether ui_page_down fires.
-	if event is InputEventJoypadButton and event.pressed:
-		print(LOG_PREFIX, " JOYPAD BUTTON btn=", event.button_index,
-			" fires_ui_page_down=", event.is_action_pressed("ui_page_down"),
-			" fires_ui_page_up=", event.is_action_pressed("ui_page_up"))
-	# Manual fallback for R2 trigger (axis 5) — action binding alone isn't
-	# reliably firing for some reason on this device.
-	if event is InputEventJoypadMotion and event.axis == 5 and event.axis_value > 0.5:
-		print(LOG_PREFIX, " manual R2 trigger detect (axis 5 = ", event.axis_value, ") → page_down")
-		_next_page()
-		_mark_input_handled()
-		return
-	if event is InputEventJoypadMotion and event.axis == 4 and event.axis_value > 0.5:
-		print(LOG_PREFIX, " manual L2 trigger detect (axis 4 = ", event.axis_value, ") → page_up")
-		_prev_page()
-		_mark_input_handled()
-		return
+	# Manual axis fallback for L2/R2 triggers — action binding alone wasn't
+	# reliably firing for R2 on this device. Direct axis-value check bypasses
+	# the action system for the page-flip path.
+	if event is InputEventJoypadMotion:
+		if event.axis == 5 and event.axis_value > 0.5:
+			_next_page()
+			_mark_input_handled()
+			return
+		if event.axis == 4 and event.axis_value > 0.5:
+			_prev_page()
+			_mark_input_handled()
+			return
+	# DIAGNOSTIC: keep btn 5 press logging until we confirm R1 paging works.
+	if event is InputEventJoypadButton and event.pressed and event.button_index == 5:
+		print(LOG_PREFIX, " btn 5 (R1) pressed — fires_ui_page_down=", event.is_action_pressed("ui_page_down"))
 	if event.is_action_pressed("ui_cancel"):
 		_mark_input_handled()
 		get_tree().change_scene_to_file("res://main.tscn")
