@@ -462,14 +462,21 @@ func _launch(app_name: String) -> void:
 	# Mirror library.gd._launch: write /tmp/slothos-launch-game.sh, quit(43).
 	# slothos-launch.sh execs this script — exit-code-43 path already wired.
 	# LD_LIBRARY_PATH mirrors the retroarch launch so the H700 stock userland
-	# can resolve moonlight's runtime deps if they live under /mnt/vendor/lib.
+	# can resolve moonlight's deps (libgamestream.so.4 etc.) from /mnt/vendor/lib.
+	#
+	# Flags are moonlight-embedded 2.7 syntax (NOT moonlight-qt):
+	#   -width / -height / -fps / -codec / -app  (single dash, no equals)
+	# settings.cfg [moonlight] resolution="WxH" is split here.
+	var parts := _resolution.split("x", false, 1)
+	var w := parts[0] if parts.size() >= 1 else "640"
+	var h := parts[1] if parts.size() >= 2 else "480"
 	var script := (
 		"#!/bin/sh\n" +
 		"# Written by SlothOS moonlight_games.gd\n" +
 		"export LD_LIBRARY_PATH=/usr/lib32:/usr/lib:/mnt/vendor/lib\n" +
 		"export DISPLAY=:0\n" +
-		"exec %s stream %s --resolution %s --fps %d --codec %s --app \"%s\"\n"
-	) % [_binary, _host, _resolution, _fps, _codec, app_name]
+		"exec %s stream %s -width %s -height %s -fps %d -codec %s -app \"%s\"\n"
+	) % [_binary, _host, w, h, _fps, _codec, app_name]
 	var f := FileAccess.open(LAUNCH_SCRIPT_PATH, FileAccess.WRITE)
 	if f == null:
 		push_error(LOG_PREFIX, " could not write ", LAUNCH_SCRIPT_PATH)

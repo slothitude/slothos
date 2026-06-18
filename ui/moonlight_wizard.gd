@@ -22,6 +22,21 @@ const POLL_INTERVAL := 0.5           # _process tick for steps that poll
 const PAIR_TIMEOUT := 70.0           # sunshine pair window
 const PAIR_WRAPPER := "/tmp/slothos-ml-pair.sh"
 const PAIR_OUT := "/tmp/slothos-ml-pair.out"
+# moonlight-embedded on the RG35XX H loads libgamestream.so.4 / libmoonlight-common.so.4
+# from /mnt/vendor/lib (stock Anbernic userland). Without this the binary dies with
+# loader error rc=127 before doing anything useful.
+const ML_LD_PATH := "/usr/lib32:/usr/lib:/mnt/vendor/lib"
+
+
+# Run moonlight with the LD_LIBRARY_PATH it needs. Returns [rc, stdout_text].
+# Uses `sh -c` so the env export applies; OS.execute has no env-override API.
+func _run_moonlight(args: String) -> Array:
+	var cmd := "export LD_LIBRARY_PATH=%s\n%s %s" % [ML_LD_PATH, _binary, args]
+	var out := []
+	var rc := OS.execute("sh", ["-c", cmd], out, true)
+	var txt := (out[0] if out.size() > 0 else "").strip_edges()
+	print(LOG_PREFIX, " exec: ", cmd, " rc=", rc)
+	return [rc, txt]
 
 @onready var status_label: Label = $Layout/V/Status
 @onready var primary: Button = $Layout/V/Menu/Primary
@@ -139,25 +154,16 @@ func _enter_step(step: int) -> void:
 
 # --- Step 1: binary ---
 func _step1_check_binary() -> void:
-	# Try both the configured path and `moonlight` on PATH; some installs only
-	# have one. Whichever returns rc==0 with non-empty stdout passes.
-	var out := []
-	var rc := OS.execute(_binary, ["--version"], out, true)
-	var txt := (out[0] if out.size() > 0 else "").strip_edges()
-	print(LOG_PREFIX, " step1 rc=", rc, " out=", txt)
+	# `moonlight --version` on moonlight-embedded 2.7+ exits 0 with a usage
+	# banner (it doesn't recognise --version but treats it as a no-op). What
+	# we really want is "loader was happy, binary ran" — non-empty stdout +
+	# rc==0 is a reliable proxy.
+	var res := _run_moonlight("--version")
+	var rc: int = res[0]
+	var txt: String = res[1]
 	if rc == 0 and txt != "":
 		_enter_step(2)
 		return
-	# Fallback: bare `moonlight` (ignores _binary path).
-	if _binary != "moonlight":
-		out.clear()
-		rc = OS.execute("moonlight", ["--version"], out, true)
-		txt = (out[0] if out.size() > 0 else "").strip_edges()
-		print(LOG_PREFIX, " step1 fallback rc=", rc, " out=", txt)
-		if rc == 0 and txt != "":
-			_binary = "moonlight"
-			_enter_step(2)
-			return
 	status_label.text = (
 		"moonlight binary broken.\n" +
 		"Missing libgamestream.so.4 / libmoonlight-common.so.4.\n" +
@@ -230,13 +236,12 @@ func _step3_check_pairing() -> void:
 	primary.disabled = true
 	primary.text = "Checking pairing…"
 	status_label.text = "Checking pairing state with %s…" % _host
-	var out := []
-	var rc := OS.execute(_binary, ["list", _host], out, true)
-	var txt := (out[0] if out.size() > 0 else "").strip_edges()
-	print(LOG_PREFIX, " step3 rc=", rc, " out=", txt)
-	# rc==0 = already paired; some moonlight builds print "N apps" on success.
+	var res := _run_moonlight("list %s" % _host)
+	var rc: int = res[0]
+	var txt: String = res[1]
+	# When not paired: rc=255, "You must pair with the PC first".
+	# When paired: rc=0 with "N apps available on <host>".
 	if rc == 0:
-		# Parse N apps from "N apps available" if present.
 		var n := _parse_app_count(txt)
 		_forward_to_games(n)
 		return
@@ -267,6 +272,7 @@ func _begin_pairing() -> void:
 	# for the user to enter it in the Sunshine web UI (up to 60s).
 	var wrapper := (
 		"#!/bin/sh\n" +
+		"export LD_LIBRARY_PATH=%s\n" % ML_LD_PATH +
 		"%s pair %s > %s 2>&1\n" % [_binary, _host, PAIR_OUT] +
 		"echo RC=$? >> %s\n" % PAIR_OUT
 	)
@@ -292,10 +298,9 @@ func _step5_verify() -> void:
 	primary.disabled = true
 	primary.text = "Verifying…"
 	status_label.text = "Verifying pairing…"
-	var out := []
-	var rc := OS.execute(_binary, ["list", _host], out, true)
-	var txt := (out[0] if out.size() > 0 else "").strip_edges()
-	print(LOG_PREFIX, " step5 rc=", rc, " out=", txt)
+	var res := _run_moonlight("list %s" % _host)
+	var rc: int = res[0]
+	var txt: String = res[1]
 	if rc != 0:
 		status_label.text = (
 			"Pairing verification failed.\n" +
@@ -430,12 +435,21 @@ func _read_stderr_tail() -> String:
 
 # ─── Helpers ───────────────────────────────────────────────────────────────
 
-# `moonlight list` output looks like:  "3 apps available on <host>"
-# or just a list of names. The count is best-effort; falls back to 0.
+# `moonlight list` on moonlight-embedded 2.7 prints a numbered list:
+#   "1. Mortal Kombat\n2. Steam Big Picture\n..."
+# Older builds may print "N apps available on <host>". Handle both — count
+# numbered lines first (most reliable), fall back to the summary line.
 func _parse_app_count(txt: String) -> int:
-	var re := RegEx.new()
-	re.compile("(\\d+)\\s+apps?\\s+available")
-	var m := re.search(txt)
+	var re_list := RegEx.new()
+	re_list.compile("(?m)^\\s*\\d+\\.")
+	var count := 0
+	for m in re_list.search_all(txt):
+		count += 1
+	if count > 0:
+		return count
+	var re_summary := RegEx.new()
+	re_summary.compile("(\\d+)\\s+apps?\\s+available")
+	var m := re_summary.search(txt)
 	if m:
 		return int(m.get_string(1))
 	return 0
