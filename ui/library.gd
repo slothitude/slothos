@@ -570,22 +570,33 @@ func _drain_boxart_queue() -> void:
 
 # ─── Input / navigation ────────────────────────────────────────────────────
 
+var _r2_latched := false  # axis-latch: only fire page-down once per R2 press
+var _l2_latched := false
+
+
 func _input(event: InputEvent) -> void:
-	# Manual axis fallback for L2/R2 triggers — action binding alone wasn't
-	# reliably firing for R2 on this device. Direct axis-value check bypasses
-	# the action system for the page-flip path.
+	# Manual axis fallback for L2/R2 triggers with edge-detect latch:
+	# analog axis events fire continuously while the trigger is held, so
+	# without a latch, _next_page would fire ~30x per single press.
 	if event is InputEventJoypadMotion:
-		if event.axis == 5 and event.axis_value > 0.5:
-			_next_page()
-			_mark_input_handled()
-			return
-		if event.axis == 4 and event.axis_value > 0.5:
-			_prev_page()
-			_mark_input_handled()
-			return
-	# DIAGNOSTIC: keep btn 5 press logging until we confirm R1 paging works.
-	if event is InputEventJoypadButton and event.pressed and event.button_index == 5:
-		print(LOG_PREFIX, " btn 5 (R1) pressed — fires_ui_page_down=", event.is_action_pressed("ui_page_down"))
+		if event.axis == 5:
+			if event.axis_value > 0.5 and not _r2_latched:
+				_r2_latched = true
+				print(LOG_PREFIX, " R2 axis-edge page_down fired")
+				_next_page()
+				_mark_input_handled()
+				return
+			elif event.axis_value < 0.3:
+				_r2_latched = false
+		if event.axis == 4:
+			if event.axis_value > 0.5 and not _l2_latched:
+				_l2_latched = true
+				print(LOG_PREFIX, " L2 axis-edge page_up fired")
+				_prev_page()
+				_mark_input_handled()
+				return
+			elif event.axis_value < 0.3:
+				_l2_latched = false
 	if event.is_action_pressed("ui_cancel"):
 		_mark_input_handled()
 		get_tree().change_scene_to_file("res://main.tscn")
@@ -723,15 +734,19 @@ func _update_detail_panel() -> void:
 
 func _next_page() -> void:
 	if _offset + PAGE_SIZE >= _total:
+		print(LOG_PREFIX, " _next_page SKIP — at end (offset=", _offset, " total=", _total, ")")
 		return
 	_offset += PAGE_SIZE
+	print(LOG_PREFIX, " _next_page → offset=", _offset, " page=", (_offset / PAGE_SIZE) + 1)
 	_refresh_page()
 
 
 func _prev_page() -> void:
 	if _offset == 0:
+		print(LOG_PREFIX, " _prev_page SKIP — at start")
 		return
 	_offset = maxi(0, _offset - PAGE_SIZE)
+	print(LOG_PREFIX, " _prev_page → offset=", _offset, " page=", (_offset / PAGE_SIZE) + 1)
 	_refresh_page()
 
 
