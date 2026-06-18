@@ -40,19 +40,21 @@ HID_REPORT_ID = 0x01
 
 
 class GameState:
-    """Holds the current HID report body (9 bytes). Report ID prefixed on send."""
+    """Holds the current HID report body (10 bytes). Report ID prefixed on send."""
 
     def __init__(self) -> None:
-        # bytes: [btn_lo, btn_hi, hat, X, Y, Z, Rz, Rx, Ry]
-        self._body = bytearray(9)
+        # Layout: [btn0, btn1, btn2, hat, X, Y, Z, Rz, Rx, Ry]
+        # btn0..btn2 = 24-button field (LSB-first, button 1 = btn0 bit 0)
+        # hat byte low nibble = compass, high nibble = 4-bit pad
+        self._body = bytearray(10)
         self._lock = threading.Lock()
         self._dirty = True  # emit one report at startup so host sees a baseline
 
     def set_button(self, hid_button: int, pressed: bool) -> None:
-        if hid_button < 1 or hid_button > 16:
+        if hid_button < 1 or hid_button > 24:
             return
         bit = hid_button - 1
-        byte_idx = 0 if bit < 8 else 1
+        byte_idx = bit >> 3           # 0, 1, or 2 for buttons 1-24
         bit_idx = bit & 0x7
         with self._lock:
             mask = 1 << bit_idx
@@ -64,8 +66,8 @@ class GameState:
 
     def set_hat(self, value: int) -> None:
         with self._lock:
-            if self._body[2] != value:
-                self._body[2] = value
+            if self._body[3] != value:
+                self._body[3] = value
                 self._dirty = True
 
     def set_axis(self, offset: int, value: int) -> None:
@@ -73,12 +75,12 @@ class GameState:
             return
         b = max(-127, min(127, value)) & 0xFF
         with self._lock:
-            if self._body[3 + offset] != b:
-                self._body[3 + offset] = b
+            if self._body[4 + offset] != b:
+                self._body[4 + offset] = b
                 self._dirty = True
 
     def consume(self) -> bytes | None:
-        """Return the 9-byte body if changed since last consume, else None."""
+        """Return the 10-byte body if changed since last consume, else None."""
         with self._lock:
             if not self._dirty:
                 return None

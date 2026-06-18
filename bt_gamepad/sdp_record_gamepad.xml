@@ -11,7 +11,9 @@
   PSM 0x0011 (17) = HID Control   (L2CAP)
   PSM 0x0013 (19) = HID Interrupt (L2CAP)
   Descriptor bytes: see hid_descriptor.py (92-byte gamepad descriptor,
-  byte-aligned per Windows 11 HidBth validation requirement).
+  byte-aligned per Windows 11 HidBth validation requirement; 24-button
+  field for Anbernic RG35XX H's 17 physical buttons, rounded up to
+  next byte boundary).
 -->
 <record>
 	<attribute id="0x0001">
@@ -94,7 +96,7 @@
 		<sequence>
 			<sequence>
 				<uint8 value="0x22" />
-				<text encoding="hex" value="05010905a1018501050919012910150025013500450175019510810205010939150025073500463b0165145500750495018142750495018103050109300931093209351581257f750895048102093309341581257f750895028102c0" />
+				<text encoding="hex" value="05010905a1018501050919012918150025013500450175019518810205010939150025073500463b0165145500750495018142750495018103050109300931093209351581257f750895048102093309341581257f750895028102c0" />
 			</sequence>
 		</sequence>
 	</attribute>

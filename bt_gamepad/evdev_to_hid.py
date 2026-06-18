@@ -5,15 +5,16 @@ jstest and corrects any wrong entries. The same table is the source of truth
 applied back to ui/project.godot in Phase 6.
 
 Wire layout reminder (see hid_descriptor.py):
-    byte 1: buttons 1-8  (bit 0 = btn1, ..., bit 7 = btn8)
-    byte 2: buttons 9-16 (bit 0 = btn9, ...)
-    byte 3: hat          (0=N,1=NE,2=E,3=SE,4=S,5=SW,6=W,7=NW,8=release)
-    byte 4: X   (left stick X)
-    byte 5: Y   (left stick Y)
-    byte 6: Z   (L2 trigger, 0..127)
-    byte 7: Rz  (R2 trigger, 0..127)
-    byte 8: Rx  (right stick X)
-    byte 9: Ry  (right stick Y)
+    byte 1: buttons 1-8   (bit 0 = btn1, ..., bit 7 = btn8)
+    byte 2: buttons 9-16  (bit 0 = btn9, ...)
+    byte 3: buttons 17-24 (bit 0 = btn17, ...)
+    byte 4: hat          (0=N,1=NE,2=E,3=SE,4=S,5=SW,6=W,7=NW,8=release)
+    byte 5: X   (left stick X)
+    byte 6: Y   (left stick Y)
+    byte 7: Z   (L2 trigger, 0..127)
+    byte 8: Rz  (R2 trigger, 0..127)
+    byte 9: Rx  (right stick X)
+    byte 10: Ry  (right stick Y)
 
 evdev codes referenced here are the standard Linux gamepad codes
 (include/uapi/linux/input-event-codes.h).
@@ -22,37 +23,48 @@ evdev codes referenced here are the standard Linux gamepad codes
 import evdev.ecodes as e
 
 # ---------------------------------------------------------------- buttons
-# Maps Linux evdev BTN_* code -> HID button number (1..16).
+# Maps Linux evdev BTN_* / KEY_* code -> HID button number (1..24).
 # HID button number 1 = bit 0 of byte 1, etc.
+# 17 physical buttons on the Anbernic RG35XX H (per /dev/input/event1
+# EV_KEY cap). Buttons 18-24 are unused reserve (HID field must be
+# byte-aligned; rounded up to 24).
 BUTTON_MAP = {
-    e.BTN_SOUTH:   1,   # A  (evdev 304 / 0x130)
-    e.BTN_EAST:    2,   # B  (evdev 305 / 0x131)
-    e.BTN_NORTH:   3,   # Y  (evdev 307 / 0x133)
-    e.BTN_WEST:    4,   # X  (evdev 308 / 0x134)
-    e.BTN_TL:      5,   # L1 (evdev 310 / 0x136)
-    e.BTN_TR:      6,   # R1 (evdev 311 / 0x137)
-    e.BTN_TL2:     7,   # L2 button (evdev 312 / 0x138)
-    e.BTN_TR2:     8,   # R2 button (evdev 313 / 0x139)
-    e.BTN_SELECT:  9,   # Select (evdev 314 / 0x13a)
-    e.BTN_START:  10,   # Start  (evdev 315 / 0x13b)
-    e.BTN_MODE:   11,   # Home / Power (evdev 316 / 0x13c)
-    e.BTN_THUMBL: 12,   # L3 (evdev 317 / 0x13d)
-    e.BTN_THUMBR: 13,   # R3 (evdev 318 / 0x13e)
-    # Buttons 14-16 reserved (ANBERNIC has no extras in the standard layout).
+    # Standard gamepad face + shoulder + triggers
+    e.BTN_SOUTH:   1,   # A          (evdev 304 / 0x130)
+    e.BTN_EAST:    2,   # B          (evdev 305 / 0x131)
+    e.BTN_NORTH:   3,   # Y          (evdev 307 / 0x133)
+    e.BTN_WEST:    4,   # X          (evdev 308 / 0x134)
+    e.BTN_TL:      5,   # L1         (evdev 310 / 0x136)
+    e.BTN_TR:      6,   # R1         (evdev 311 / 0x137)
+    e.BTN_TL2:     7,   # L2 button  (evdev 312 / 0x138)
+    e.BTN_TR2:     8,   # R2 button  (evdev 313 / 0x139)
+    e.BTN_SELECT:  9,   # Select     (evdev 314 / 0x13a)
+    e.BTN_START:  10,   # Start      (evdev 315 / 0x13b)
+    e.BTN_MODE:   11,   # Home       (evdev 316 / 0x13c)
+    # Extra face buttons (Anbernic-specific)
+    e.BTN_C:      12,   # C          (evdev 306 / 0x132)
+    e.BTN_Z:      13,   # Z          (evdev 309 / 0x135)
+    # Function / system keys
+    e.KEY_GOTO:        14,  # Function/Menu  (evdev 354 / 0x162)
+    e.KEY_ESC:         15,  # Power          (evdev   1 / 0x001)
+    e.KEY_VOLUMEDOWN:  16,  # Vol Down       (evdev 114 / 0x072)
+    e.KEY_VOLUMEUP:    17,  # Vol Up         (evdev 115 / 0x073)
+    # 18-24 unused reserve (byte alignment)
 }
 
 # ---------------------------------------------------------------- axes
-# Maps Linux evdev ABS_* code -> offset within the 6-byte axis block at
-# report bytes 4..9. Phase 4 will confirm against real evdev emissions.
-# RG35XX H has no analog sticks (digital D-pad only); axes 4-9 stay at 0
-# except the L2/R2 triggers which emit ABS_BRAKE / ABS_GAS.
+# Maps Linux evdev ABS_* code -> offset within the 6-byte axis block.
+# Offsets are relative to the axis block start (NOT absolute report byte).
+# main.py writes to body[4 + offset] — see GameState.set_axis.
+# RG35XX H has no analog sticks (digital D-pad only); axes stay at 0
+# except L2/R2 triggers which emit ABS_RX/ABS_RY on this device.
 AXIS_MAP = {
-    e.ABS_X:    0,   # byte 4 — left  stick X (unused on RG35XX H)
-    e.ABS_Y:    1,   # byte 5 — left  stick Y (unused)
-    e.ABS_Z:    2,   # byte 6 — L2 trigger  (a.k.a. ABS_BRAKE on some kernels)
-    e.ABS_RZ:   3,   # byte 7 — R2 trigger  (a.k.a. ABS_GAS)
-    e.ABS_RX:   4,   # byte 8 — right stick X (unused)
-    e.ABS_RY:   5,   # byte 9 — right stick Y (unused)
+    e.ABS_X:    0,   # left  stick X (unused on RG35XX H)
+    e.ABS_Y:    1,   # left  stick Y (unused)
+    e.ABS_Z:    2,   # L2 trigger  (a.k.a. ABS_BRAKE on some kernels)
+    e.ABS_RZ:   3,   # R2 trigger  (a.k.a. ABS_GAS)
+    e.ABS_RX:   4,   # right stick X (unused)
+    e.ABS_RY:   5,   # right stick Y (unused)
 }
 
 # Some kernels expose the triggers as ABS_BRAKE/GAS instead of ABS_Z/RZ.
