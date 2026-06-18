@@ -40,9 +40,21 @@ class SunshineConfig:
         self.cover_cache_dir = Path(
             section.get("cover_cache_dir", "/var/cache/slothos-roms/sunshine-covers")
         )
-        # Plaintext override (preferred — conf_path is hashed in modern Sunshine).
+        # Where Sunshine keeps bundled cover assets (desktop.png, steam.png).
+        # Bare image-path values resolve here.
+        self.assets_dir = Path(section.get("assets_dir", "/usr/share/sunshine"))
+        # Plaintext creds. Two layers, first hit wins:
+        #   1. config.yaml sunshine.username / sunshine.password (plaintext)
+        #   2. config.yaml sunshine.secret_file → file containing the password
+        #      (mode 0600, NOT tracked in git). Username defaults to "sunshine".
+        # conf_path parsing is left as a last-ditch fallback but modern Sunshine
+        # stores the password SSHA-hashed in sunshine_state.json, not sunshine.conf.
         self.username: Optional[str] = section.get("username")
         self.password: Optional[str] = section.get("password")
+        self.secret_file: Optional[Path] = None
+        sf = section.get("secret_file")
+        if sf:
+            self.secret_file = Path(sf).expanduser()
         self.cover_cache_dir.mkdir(parents=True, exist_ok=True)
 
     def _read_conf(self) -> dict:
@@ -62,9 +74,22 @@ class SunshineConfig:
         return out
 
     def creds(self) -> Tuple[Optional[str], Optional[str]]:
-        """Returns (username, password). config.yaml wins; conf_path is fallback."""
+        """Returns (username, password).
+
+        Resolution order:
+          1. config.yaml sunshine.{username,password} (both must be set)
+          2. config.yaml sunshine.secret_file (password from file,
+             username defaults to "sunshine")
+          3. sunshine.conf flat file (rarely useful — hashed in modern Sunshine)
+        """
         if self.username and self.password:
             return self.username, self.password
+        if self.secret_file and self.secret_file.is_file():
+            try:
+                pw = self.secret_file.read_text(encoding="utf-8").strip("\n")
+            except OSError:
+                pw = ""
+            return self.username or "sunshine", pw
         conf = self._read_conf()
         u = self.username or conf.get("username")
         p = self.password or conf.get("password")
@@ -100,9 +125,11 @@ class SunshineClient:
     async def fetch_apps(self) -> list[dict]:
         """Returns normalised list: [{id, name, cover_path, description}].
 
-        Sunshine's GET /api/apps returns {"apps": [{"id":..., "name":...,
-        "image-path":..., "output":..., "exclude-global-hdr":...}, ...]}.
-        Some entries omit image-path; we leave cover_path empty for those.
+        Sunshine's GET /api/apps returns {"apps": [{"name":...,
+        "image-path":..., "detached":[...], "prep-cmd":[...]}, ...]}.
+        Numeric `id` is NOT a Sunshine field — apps are keyed by name in
+        apps.json. We fall back to the name as the identifier so the device
+        can build stable cover URLs.
         """
         r = await self._client.get("/api/apps")
         r.raise_for_status()
@@ -110,15 +137,22 @@ class SunshineClient:
         raw = data.get("apps") or []
         out: list[dict] = []
         for entry in raw:
-            app_id = entry.get("id")
             name = entry.get("name") or ""
-            # image-path is an absolute filesystem path on Lappy.
+            # Sunshine has no numeric id; use name. Empty name → skip.
+            if not name:
+                continue
+            app_id = entry.get("id")
+            if app_id is None:
+                app_id = name
+            # image-path is an absolute filesystem path on Lappy, OR a bare
+            # filename resolved relative to sunshine's working dir. Normalise
+            # bare names (e.g. "desktop.png") to the config dir.
             cover_path = entry.get("image-path") or ""
             out.append({
                 "id": app_id,
                 "name": name,
                 "cover_path": cover_path,
-                "description": entry.get("cmd") or "",
+                "description": " ".join(entry.get("detached") or []) or "",
             })
         return out
 
@@ -128,16 +162,31 @@ class SunshineClient:
         Returns PNG bytes, or None when the app has no cover / cover missing
         on disk / decode fails. PNG re-encode keeps device code byte-identical
         to the ROM boxart path (Image.load_png_from_buffer).
+
+        Matches by either numeric id or app name (case-sensitive).
         """
         apps = await self.fetch_apps()
         path_str = ""
         for a in apps:
-            if str(a.get("id")) == str(app_id):
+            if str(a.get("id")) == str(app_id) or a.get("name") == app_id:
                 path_str = a.get("cover_path") or ""
                 break
         if not path_str:
             return None
         cover = Path(path_str).expanduser()
+        # Resolution order for non-existent paths:
+        #   1. literal path (already absolute or relative to cwd)
+        #   2. <config_dir>/<path>  (sunshine config dir)
+        #   3. <assets_dir>/<path>  (bundled covers like desktop.png, steam.png)
+        if not cover.is_file():
+            candidates = []
+            if self.cfg.conf_path is not None:
+                candidates.append(self.cfg.conf_path.parent / path_str)
+            candidates.append(self.cfg.assets_dir / path_str)
+            for c in candidates:
+                if c.is_file():
+                    cover = c
+                    break
         if not cover.is_file():
             return None
         raw = cover.read_bytes()

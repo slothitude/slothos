@@ -23,5 +23,8 @@ sunshine:
   base_url: "https://localhost:47990"
   conf_path: "/home/aaron/.config/sunshine/sunshine.conf"
   cover_cache_dir: "/var/cache/slothos-roms/sunshine-covers"
-  # username: "webuser"     # uncomment to override conf_path
-  # password: "plaintext"   # uncomment to override conf_path
+  # Username defaults to "sunshine" when only the secret file is set.
+  username: "sunshine"
+  # Plaintext password lives OUTSIDE git, mode 0600.
+  secret_file: "/home/aaron/.config/slothos-roms/sunshine.secret"
+  # password: "plaintext"   # uncomment to inline (NOT recommended)
