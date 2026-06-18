@@ -571,11 +571,12 @@ func _drain_boxart_queue() -> void:
 # ─── Input / navigation ────────────────────────────────────────────────────
 
 func _input(event: InputEvent) -> void:
-	# DIAGNOSTIC (temporary): log all joypad button + axis events so we can
-	# see what the device's L/R triggers and other buttons actually emit.
+	# DIAGNOSTIC: capture what the device's L/R triggers emit. Per ANBERNIC-keys.cfg,
+	# L1=btn4 L2=btn10 R1=btn5 R2=btn11 (digital buttons, not analog axes).
+	# Keep threshold low (0.1) in case some presses register weak axis motion.
 	if event is InputEventJoypadButton and event.pressed:
 		print(LOG_PREFIX, " JOYPAD BUTTON btn=", event.button_index, " pressed=", event.pressed)
-	elif event is InputEventJoypadMotion and abs(event.axis_value) > 0.5:
+	elif event is InputEventJoypadMotion and abs(event.axis_value) > 0.1:
 		print(LOG_PREFIX, " JOYPAD AXIS axis=", event.axis, " value=", event.axis_value)
 	if event.is_action_pressed("ui_cancel"):
 		_mark_input_handled()
