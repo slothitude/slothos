@@ -1,0 +1,74 @@
+[gd_scene load_steps=2 format=3 uid="uid://slothosmlwiz"]
+
+[ext_resource type="Script" path="res://moonlight_wizard.gd" id="1_mlwiz"]
+
+[node name="Root" type="Control"]
+layout_mode = 3
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+script = ExtResource("1_mlwiz")
+
+[node name="BG" type="ColorRect" parent="."]
+layout_mode = 1
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+color = Color(0.04, 0.16, 0.3, 1)
+
+[node name="Layout" type="MarginContainer" parent="."]
+layout_mode = 1
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+theme_override_constants/margin_left = 24
+theme_override_constants/margin_top = 24
+theme_override_constants/margin_right = 24
+theme_override_constants/margin_bottom = 24
+
+[node name="V" type="VBoxContainer" parent="Layout"]
+layout_mode = 2
+theme_override_constants/separation = 14
+
+[node name="Header" type="Label" parent="Layout/V"]
+layout_mode = 2
+theme_override_font_sizes/font_size = 30
+text = "PC GAMES — SETUP"
+
+[node name="Subhead" type="Label" parent="Layout/V"]
+layout_mode = 2
+theme_override_colors/font_color = Color(0.7, 0.85, 1, 0.7)
+theme_override_font_sizes/font_size = 13
+text = "Stream apps from Sunshine on Lappy via moonlight"
+
+[node name="Status" type="Label" parent="Layout/V"]
+layout_mode = 2
+size_flags_vertical = 3
+theme_override_font_sizes/font_size = 14
+text = "checking…"
+autowrap_mode = 3
+
+[node name="Menu" type="VBoxContainer" parent="Layout/V"]
+layout_mode = 2
+theme_override_constants/separation = 10
+
+[node name="Primary" type="Button" parent="Layout/V/Menu"]
+layout_mode = 2
+text = "Continue"
+
+[node name="Back" type="Button" parent="Layout/V/Menu"]
+layout_mode = 2
+text = "Back to menu"
+
+[node name="Footer" type="Label" parent="Layout/V"]
+layout_mode = 2
+theme_override_colors/font_color = Color(0.6, 0.75, 0.9, 0.6)
+theme_override_font_sizes/font_size = 12
+text = "A: activate    B: back"
+horizontal_alignment = 1

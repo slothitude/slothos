@@ -14,6 +14,8 @@ const LOG_PREFIX := "slothos:"
 @onready var menu: VBoxContainer = $Menu
 @onready var buttons: Array[Button] = [
 	$Menu/Browse as Button,
+	$Menu/BTController as Button,
+	$Menu/PCGames as Button,
 	$Menu/Resume as Button,
 	$Menu/Reboot as Button,
 	$Menu/PowerOff as Button,
@@ -95,10 +97,16 @@ func _activate() -> void:
 		0:
 			get_tree().change_scene_to_file("res://library.tscn")
 		1:
-			_resume_stock()
+			get_tree().change_scene_to_file("res://bt_controller.tscn")
 		2:
-			_systemctl("reboot")
+			# PC Games — always route through the wizard; it auto-forwards
+			# to moonlight_games.tscn when healthy, walks setup when not.
+			get_tree().change_scene_to_file("res://moonlight_wizard.tscn")
 		3:
+			_resume_stock()
+		4:
+			_systemctl("reboot")
+		5:
 			_systemctl("poweroff")
 
 

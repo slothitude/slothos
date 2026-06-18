@@ -78,18 +78,30 @@ anchor_top = 0.5
 anchor_right = 0.5
 anchor_bottom = 0.5
 offset_left = -180.0
-offset_top = -90.0
+offset_top = -200.0
 offset_right = 180.0
-offset_bottom = 90.0
+offset_bottom = 200.0
 grow_horizontal = 2
 grow_vertical = 2
-theme_override_constants/separation = 12
+theme_override_constants/separation = 10
 
 [node name="Browse" type="Button" parent="Menu" unique_id=1418568919]
 layout_mode = 2
 theme_override_styles/normal = SubResource("sb_normal")
 theme_override_styles/focus = SubResource("sb_focus")
 text = "Browse ROMs"
+
+[node name="BTController" type="Button" parent="Menu" unique_id=1856005742]
+layout_mode = 2
+theme_override_styles/normal = SubResource("sb_normal")
+theme_override_styles/focus = SubResource("sb_focus")
+text = "BT Controller"
+
+[node name="PCGames" type="Button" parent="Menu"]
+layout_mode = 2
+theme_override_styles/normal = SubResource("sb_normal")
+theme_override_styles/focus = SubResource("sb_focus")
+text = "PC Games"
 
 [node name="Resume" type="Button" parent="Menu" unique_id=1695860057]
 layout_mode = 2

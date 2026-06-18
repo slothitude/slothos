@@ -1,0 +1,92 @@
+[gd_scene load_steps=2 format=3 uid="uid://slothosmlgames"]
+
+[ext_resource type="Script" path="res://moonlight_games.gd" id="1_ml_games"]
+
+[node name="MoonlightGames" type="Control"]
+layout_mode = 3
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+script = ExtResource("1_ml_games")
+
+[node name="BG" type="ColorRect" parent="."]
+layout_mode = 1
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+color = Color(0.04, 0.16, 0.30, 1)
+
+[node name="Margin" type="MarginContainer" parent="."]
+layout_mode = 1
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+theme_override_constants/margin_left = 16
+theme_override_constants/margin_top = 12
+theme_override_constants/margin_right = 16
+theme_override_constants/margin_bottom = 12
+
+[node name="Column" type="VBoxContainer" parent="Margin"]
+layout_mode = 2
+theme_override_constants/separation = 8
+
+[node name="Header" type="HBoxContainer" parent="Margin/Column"]
+layout_mode = 2
+size_flags_vertical = 8
+theme_override_constants/separation = 8
+custom_minimum_size = Vector2(0, 36)
+
+[node name="Title" type="Label" parent="Margin/Column/Header"]
+layout_mode = 2
+size_flags_horizontal = 3
+theme_override_font_sizes/font_size = 18
+theme_override_colors/font_color = Color(0.85, 0.9, 0.95, 0.95)
+text = "PC GAMES"
+
+[node name="Refresh" type="Button" parent="Margin/Column/Header"]
+layout_mode = 2
+custom_minimum_size = Vector2(60, 32)
+text = "⟳"
+
+[node name="PageHeader" type="Label" parent="Margin/Column"]
+layout_mode = 2
+size_flags_vertical = 8
+theme_override_font_sizes/font_size = 14
+theme_override_colors/font_color = Color(0.7, 0.85, 1, 0.8)
+custom_minimum_size = Vector2(0, 18)
+text = "Loading…"
+
+[node name="Grid" type="GridContainer" parent="Margin/Column"]
+layout_mode = 2
+size_flags_vertical = 3
+clip_contents = true
+theme_override_constants/separation = 10
+columns = 3
+
+[node name="DetailPanel" type="PanelContainer" parent="Margin/Column"]
+layout_mode = 2
+size_flags_vertical = 8
+custom_minimum_size = Vector2(0, 64)
+
+[node name="DetailLabel" type="Label" parent="Margin/Column/DetailPanel"]
+layout_mode = 2
+theme_override_font_sizes/font_size = 12
+theme_override_colors/font_color = Color(0.85, 0.9, 0.95, 0.9)
+text = ""
+autowrap_mode = 3
+custom_minimum_size = Vector2(0, 64)
+
+[node name="Footer" type="Label" parent="Margin/Column"]
+layout_mode = 2
+size_flags_vertical = 8
+custom_minimum_size = Vector2(0, 18)
+theme_override_font_sizes/font_size = 13
+theme_override_colors/font_color = Color(0.6, 0.75, 0.9, 0.6)
+text = "A:Stream   B:Back   L/R:Page"
+horizontal_alignment = 1

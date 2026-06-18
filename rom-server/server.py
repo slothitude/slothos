@@ -64,8 +64,15 @@ for p in (ROMS_DIR, DB_PATH.parent, BOXART_DIR, SAVES_DIR):
 
 import scanner as scanner_mod  # noqa: E402
 import search as search_mod  # noqa: E402
+from sunshine import SunshineClient, SunshineConfig  # noqa: E402
 
 HTTP_CLIENT: Optional[httpx.AsyncClient] = None
+
+# Phase 3.7 — Moonlight proxy. Single shared client lives for the process;
+# credentials read once at startup from config.yaml + sunshine.conf.
+SUNSHINE: Optional[SunshineClient] = None
+if CFG.get("sunshine"):
+    SUNSHINE = SunshineClient(SunshineConfig(CFG["sunshine"]))
 
 
 def db_conn() -> sqlite3.Connection:
@@ -148,6 +155,8 @@ async def lifespan(app: FastAPI):
     yield
     await HTTP_CLIENT.aclose()
     HTTP_CLIENT = None
+    if SUNSHINE is not None:
+        await SUNSHINE.aclose()
 
 
 app = FastAPI(title="SlothOS ROMs", version="0.1.0", lifespan=lifespan)
@@ -461,6 +470,91 @@ async def saves_put(device_id: str, rom_id: int, file: UploadFile = File(...)):
 @app.get("/", response_class=HTMLResponse)
 async def index(request: Request):
     return templates.TemplateResponse(request, "index.html", {"systems": list(CORES.keys())})
+
+
+# ---------- Phase 3.7 — Moonlight / Sunshine proxy ----------
+#
+# Three endpoints the device uses instead of talking to Sunshine directly.
+# Sunshine serves self-signed HTTPS + basic auth on :47990; the device would
+# otherwise need TLSOptions.client_unsafe() + creds on the SD card. Proxying
+# through the existing :8444 plain-HTTP ROM server removes both.
+
+@app.get("/api/moonlight/status")
+async def moonlight_status():
+    """Health-check used by the device wizard's Step 2.
+
+    Returns sunshine_reachable + app_count so the wizard can show "N apps
+    available" without a second round-trip.
+    """
+    if SUNSHINE is None:
+        return {"sunshine_reachable": False, "app_count": 0, "configured": False}
+    reachable = await SUNSHINE.ping()
+    count = 0
+    if reachable:
+        try:
+            apps = await SUNSHINE.fetch_apps()
+            count = len(apps)
+        except httpx.HTTPError:
+            count = 0
+    return {"sunshine_reachable": reachable, "app_count": count, "configured": True}
+
+
+@app.get("/api/moonlight/apps")
+async def moonlight_apps():
+    """Proxy to Sunshine GET /api/apps with image paths rewritten to cover URLs.
+
+    The device only consumes {id, name, cover_url, description}. We strip
+    cover_path (Lappy-local FS path) and replace it with a relative URL the
+    device can fetch via the same plain-HTTP server.
+    """
+    if SUNSHINE is None:
+        raise HTTPException(503, "Sunshine not configured on server")
+    try:
+        apps = await SUNSHINE.fetch_apps()
+    except httpx.HTTPError as exc:
+        raise HTTPException(502, f"Sunshine upstream error: {exc}")
+    items = [
+        {
+            "id": a.get("id"),
+            "name": a.get("name") or "",
+            "cover_url": f"/api/moonlight/cover/{a.get('id')}" if a.get("id") is not None else "",
+            "description": a.get("description") or "",
+        }
+        for a in apps
+    ]
+    return {"items": items}
+
+
+@app.get("/api/moonlight/cover/{app_id}")
+async def moonlight_cover(app_id: str = FPath(...)):
+    """Re-encode an app's cover image to PNG and serve it.
+
+    Mirrors /boxart/{system}/{title} — same media_type, same device-side
+    decode path (Image.load_png_from_buffer). 404 when the app has no cover
+    configured or the file is missing on disk.
+    """
+    if SUNSHINE is None:
+        raise HTTPException(503, "Sunshine not configured on server")
+    png = await SUNSHINE.fetch_cover_bytes(app_id)
+    if png is None:
+        raise HTTPException(404, "No cover for app")
+    return Response(content=png, media_type="image/png")
+
+
+@app.get("/static/moonlight-setup.md", response_class=Response)
+async def moonlight_setup_md():
+    """Device-readable fix steps for the broken-binary state.
+
+    Wizard Step 1 prints a pointer to this URL when /usr/bin/moonlight fails
+    to load its shared libs.
+    """
+    md = HERE / "templates" / "moonlight-setup.md"
+    if not md.is_file():
+        raise HTTPException(404, "moonlight-setup.md missing on server")
+    return Response(
+        content=md.read_bytes(),
+        media_type="text/markdown; charset=utf-8",
+    )
 
 
 # ---------- Static mount (EmulatorJS bundle) ----------

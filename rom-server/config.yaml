@@ -15,3 +15,13 @@ webrtc:
   signaling_url: ""
   stun_servers: []
   turn_servers: []
+# Phase 3.7 — Moonlight proxy. Device never talks to Sunshine directly;
+# these creds live only on Lappy. conf_path is parsed for username/password
+# as a fallback (modern Sunshine stores the web password SSHA-hashed, so
+# prefer setting username/password in plaintext here).
+sunshine:
+  base_url: "https://localhost:47990"
+  conf_path: "/home/aaron/.config/sunshine/sunshine.conf"
+  cover_cache_dir: "/var/cache/slothos-roms/sunshine-covers"
+  # username: "webuser"     # uncomment to override conf_path
+  # password: "plaintext"   # uncomment to override conf_path
