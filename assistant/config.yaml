@@ -1,0 +1,36 @@
+# SlothOS on-device assistant configuration.
+#
+# This file is the source-truth copy kept in the repo. The daemon reads the
+# deployed copy at /usr/local/slothos/assistant/config.yaml — override the
+# path by setting SLOTHOS_ASSISTANT_CONFIG in the systemd unit environment.
+
+ollama_url: http://192.168.0.33:11434
+# qwen2.5-coder:7b does NOT emit proper tool_calls (outputs tool-shaped text
+# in content instead). qwen3:8b is the smallest Qwen on Lappy with working
+# native tool-calling. Swap via this single line.
+model: qwen3:8b
+
+# Agent loop bounds.
+max_steps: 8                 # hard cap on tool-call turns per user message
+max_tool_calls_per_conv: 50  # kills runaway shell loops
+
+# Conversation memory — messages past this are trimmed (oldest first).
+history_max_messages: 16
+
+# Paths on the device. State dir holds one JSON per conversation_id.
+system_prompt_path: /usr/local/slothos/assistant/system_prompt.md
+state_dir: /usr/local/slothos/assistant/state
+log_path: /var/log/slothos-assistant.log
+
+# Daemon listen address. Loopback only — no LAN exposure.
+host: 127.0.0.1
+port: 8446
+
+# HTTP timeout (seconds) for the Ollama chat call. Model load on first call
+# can take 10–20s; qwen3:8b with thinking enabled needs ~25s per turn, and
+# chain turns stack. 180s gives comfortable headroom.
+llm_timeout: 180
+
+# Warm the model on daemon startup with a 1-token prompt. First user turn
+# then skips the cold-load penalty.
+warm_on_start: true

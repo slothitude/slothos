@@ -1,0 +1,31 @@
+# SlothOS on-device assistant daemon.
+#
+# Pattern lifted from bt_gamepad.service (the existing Python systemd service
+# on this device): simple ExecStart pointing at the script under
+# /usr/local/slothos/, Restart=on-failure, runs as root because the agent
+# needs to read /sys, /var/lib/bluetooth, etc.
+#
+# Install:
+#   scp build/slothos-assistant.service root@192.168.0.77:/etc/systemd/system/
+#   ssh root@192.168.0.77 "systemctl daemon-reload && systemctl enable --now slothos-assistant"
+
+[Unit]
+Description=SlothOS on-device assistant (LLM agent loop)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+WorkingDirectory=/usr/local/slothos/assistant
+ExecStart=/usr/bin/python3 /usr/local/slothos/assistant/server.py
+Restart=on-failure
+RestartSec=3
+
+# Hardening — minimal. The agent needs root for /sys reads and shell tool,
+# so we don't drop privileges or use ProtectSystem. Logs go to
+# /var/log/slothos-assistant.log via the daemon itself.
+StandardOutput=journal
+StandardError=journal
+
+[Install]
+WantedBy=multi-user.target

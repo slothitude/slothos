@@ -19,6 +19,7 @@ const LOG_PREFIX := "slothos:"
 	$Menu/Resume as Button,
 	$Menu/Reboot as Button,
 	$Menu/PowerOff as Button,
+	$Menu/Assistant as Button,
 ]
 var _idx: int = 0
 var _log_all_inputs: bool = true   # flip false after we've learned the layout
@@ -108,6 +109,8 @@ func _activate() -> void:
 			_systemctl("reboot")
 		5:
 			_systemctl("poweroff")
+		6:
+			get_tree().change_scene_to_file("res://assistant.tscn")
 
 
 func _resume_stock() -> void:

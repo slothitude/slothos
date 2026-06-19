@@ -83,7 +83,7 @@ offset_right = 180.0
 offset_bottom = 200.0
 grow_horizontal = 2
 grow_vertical = 2
-theme_override_constants/separation = 10
+theme_override_constants/separation = 8
 
 [node name="Browse" type="Button" parent="Menu" unique_id=1418568919]
 layout_mode = 2
@@ -120,6 +120,12 @@ layout_mode = 2
 theme_override_styles/normal = SubResource("sb_normal")
 theme_override_styles/focus = SubResource("sb_focus")
 text = "Power Off"
+
+[node name="Assistant" type="Button" parent="Menu" unique_id=1278450001]
+layout_mode = 2
+theme_override_styles/normal = SubResource("sb_normal")
+theme_override_styles/focus = SubResource("sb_focus")
+text = "Assistant"
 
 [node name="Footer" type="Label" parent="." unique_id=1402646932]
 layout_mode = 1
