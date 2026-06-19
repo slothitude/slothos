@@ -1,0 +1,33 @@
+; Engine configuration file.
+; SlothOS Companion — Android app that relays HTTP / GPS / LLM requests
+; between the RG35XX H device (over Bluetooth SPP) and the internet / Lappy.
+
+config_version=5
+
+[application]
+
+config/name="SlothOS Companion"
+config/description="Bluetooth relay for the SlothOS pen-test handheld."
+run/main_scene="res://Main.tscn"
+config/features=ProjectSettings.get_setting("config/features", PackedStringArray(("4.5", "GL Compatibility")))
+config/icon="res://icon.svg"
+
+[autoload]
+
+BluetoothManager="*res://BluetoothManager.gd"
+
+[display]
+
+window/size/viewport_width=720
+window/size/viewport_height=1280
+window/stretch/mode="canvas_items"
+window/stretch/aspect="expand"
+
+[rendering]
+
+renderer/rendering_method="gl_compatibility"
+renderer/rendering_method.mobile="gl_compatibility"
+
+[input]
+
+devices/pen_noise/detection_threshold=2.0

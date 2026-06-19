@@ -1,0 +1,45 @@
+// SlothOS Android plugin — Gradle build.
+// Produces a .aar that Godot 4.x picks up via android-plugins.cfg.
+//
+// Layout:
+//   plugin/android/
+//     build.gradle                  (this file)
+//     settings.gradle
+//     src/main/AndroidManifest.xml
+//     src/main/java/com/retromonkey/slothos/*.java
+
+apply plugin: 'com.android.library'
+
+android {
+    namespace "com.retromonkey.slothos"
+    compileSdk 34
+
+    defaultConfig {
+        minSdk 24        // Godot 4.x minimum
+        targetSdk 34
+        versionCode 1
+        versionName "1.0"
+    }
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+
+    sourceSets {
+        main {
+            manifest.srcFile 'src/main/AndroidManifest.xml'
+            java.srcDirs = ['src/main/java']
+        }
+    }
+}
+
+dependencies {
+    // Godot 4.x Android plugin API. The version must match the Godot
+    // editor that exports the project (4.5.x -> 4.5.0).
+    compileOnly "org.godotengine:godot:4.5.0"
+    implementation "androidx.core:core:1.13.1"
+}
+
+// When built from the parent Godot build template, this .aar is dropped
+// into android/build/plugins/ automatically by the export preset.

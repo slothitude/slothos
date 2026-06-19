@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+
+    <!-- Bluetooth (SPP to SlothOS device). BLUETOOTH_CONNECT is runtime on
+         Android 12+. The legacy BLUETOOTH / BLUETOOTH_ADMIN permissions
+         cover pre-S devices. -->
+    <uses-permission android:name="android.permission.BLUETOOTH"
+        android:maxSdkVersion="30" />
+    <uses-permission android:name="android.permission.BLUETOOTH_ADMIN"
+        android:maxSdkVersion="30" />
+    <uses-permission android:name="android.permission.BLUETOOTH_CONNECT" />
+
+    <!-- Internet (HTTP relay to Lappy / external services). -->
+    <uses-permission android:name="android.permission.INTERNET" />
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+
+    <!-- GPS (location fix for the device). -->
+    <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
+    <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
+
+    <!-- Godot 4 plugin registration: meta-data tells the engine which class
+         exposes getPlugins(). -->
+    <application>
+        <meta-data
+            android:name="com.retromonkey.slothos"
+            android:value="com.retromonkey.slothos.SlothOSPluginEntry" />
+    </application>
+</manifest>

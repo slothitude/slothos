@@ -1,0 +1,79 @@
+[gd_scene load_steps=4 format=3 uid="uid://slothoscompanionmain"]
+
+[ext_resource type="Script" path="res://Main.gd" id="1_main"]
+[ext_resource type="Script" path="res://HttpRelay.gd" id="2_http"]
+[ext_resource type="Script" path="res://GpsProvider.gd" id="3_gps"]
+[ext_resource type="Script" path="res://LappyRelay.gd" id="4_lappy"]
+
+[node name="Main" type="Control"]
+layout_mode = 3
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+script = ExtResource("1_main")
+
+[node name="VBox" type="VBoxContainer" parent="."]
+layout_mode = 1
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+theme_override_constants/separation = 8
+
+[node name="TitleBar" type="HBoxContainer" parent="VBox"]
+layout_mode = 2
+
+[node name="StatusIcon" type="ColorRect" parent="VBox/TitleBar"]
+custom_minimum_size = Vector2(16, 16)
+layout_mode = 2
+color = Color(0.8, 0.1, 0.1, 1)
+
+[node name="StatusLabel" type="Label" parent="VBox/TitleBar"]
+layout_mode = 2
+size_flags_horizontal = 3
+text = "SlothOS: disconnected"
+
+[node name="AddrRow" type="HBoxContainer" parent="VBox"]
+layout_mode = 2
+
+[node name="AddrEdit" type="LineEdit" parent="VBox/AddrRow"]
+layout_mode = 2
+size_flags_horizontal = 3
+placeholder_text = "device BDADDR (00:11:22:33:44:55)"
+
+[node name="PairBtn" type="Button" parent="VBox/AddrRow"]
+layout_mode = 2
+text = "Pair..."
+
+[node name="ConnectBtn" type="Button" parent="VBox/AddrRow"]
+layout_mode = 2
+text = "Connect"
+
+[node name="DisconnectBtn" type="Button" parent="VBox/AddrRow"]
+layout_mode = 2
+disabled = true
+text = "Disconnect"
+
+[node name="PermissionBtn" type="Button" parent="VBox"]
+layout_mode = 2
+visible = false
+text = "Grant Bluetooth permission"
+
+[node name="ScrollLog" type="ScrollContainer" parent="VBox"]
+layout_mode = 2
+size_flags_vertical = 3
+
+[node name="LogList" type="VBoxContainer" parent="VBox/ScrollLog"]
+layout_mode = 2
+
+[node name="HttpRelay" type="Node" parent="."]
+script = ExtResource("2_http")
+
+[node name="GpsProvider" type="Node" parent="."]
+script = ExtResource("3_gps")
+
+[node name="LappyRelay" type="Node" parent="."]
+script = ExtResource("4_lappy")

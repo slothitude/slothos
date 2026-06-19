@@ -1,0 +1,50 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+
+<!--
+  Hand-built Serial Port Profile (SPP) SDP record (UUID 0x1101).
+
+  Mirrors the style of sdp_record_gamepad.xml. Advertises:
+    ServiceClassIDList  : UUID 0x1101 (Serial Port)
+    ProtocolDescriptor  : L2CAP + RFCOMM channel 3
+    ProfileDescriptor   : SPP v1.2 (0x0102)
+    ServiceName         : "SlothOS SPP"
+
+  RFCOMM channel 3 is bound explicitly by SppServer._bind_rfcomm(); we
+  pick 3 because BlueZ's own tools (sdptool, rfcomm) frequently grab 1.
+-->
+<record>
+	<attribute id="0x0000">
+		<uint32 value="0x00010001" />
+	</attribute>
+	<!-- ServiceClassIDList -->
+	<attribute id="0x0001">
+		<sequence>
+			<uuid value="0x1101" />
+		</sequence>
+	</attribute>
+	<!-- ProtocolDescriptorList: L2CAP -> RFCOMM channel 3 -->
+	<attribute id="0x0004">
+		<sequence>
+			<sequence>
+				<uuid value="0x0100" />
+			</sequence>
+			<sequence>
+				<uuid value="0x0003" />
+				<uint8 value="0x03" />
+			</sequence>
+		</sequence>
+	</attribute>
+	<!-- ServiceName (UTF-8) -->
+	<attribute id="0x0100">
+		<text value="SlothOS SPP" encoding="UTF-8" />
+	</attribute>
+	<!-- BluetoothProfileDescriptorList: SPP v1.2 -->
+	<attribute id="0x0009">
+		<sequence>
+			<sequence>
+				<uuid value="0x1101" />
+				<uint16 value="0x0102" />
+			</sequence>
+		</sequence>
+	</attribute>
+</record>

@@ -29,6 +29,16 @@ import evdev_to_hid as mapping
 from bt_l2cap_v2 import L2CAPHIDServer
 from evdev_reader import EvdevReader
 
+# SPP server is optional — if the import fails the HID stack still comes up.
+# A log warning is emitted later in Controller.start once `log` exists.
+try:
+    from bt_spp import SppServer
+except Exception as _spp_import_exc:  # pragma: no cover (defensive)
+    SppServer = None  # type: ignore[assignment]
+    _SPP_IMPORT_EXC = _spp_import_exc
+else:
+    _SPP_IMPORT_EXC = None
+
 log = logging.getLogger("bt_gamepad")
 
 HERE = Path(__file__).resolve().parent
@@ -110,6 +120,7 @@ class Controller:
         )
         self.server.on_connect = self._on_connect
         self._send_thread: threading.Thread | None = None
+        self.spp: "SppServer | None" = None
 
     def _on_connect(self) -> None:
         """Called from the accept loop when a host fully connects. Mark the
@@ -168,6 +179,20 @@ class Controller:
         self._reader.open()
         self._reader.start()
         self.server.start()
+        # Start the SPP server AFTER the HID stack is up. Wrapped in
+        # try/except so any failure here never takes HID down — the HID
+        # path runs on its own thread and is unaffected by SPP state.
+        if SppServer is None:
+            log.warning("SPP disabled (bt_spp import failed: %s)", _SPP_IMPORT_EXC)
+        else:
+            try:
+                self.spp = SppServer(bus=self.server.bus, log_fn=self._spp_log)
+                self.spp.start()
+                log.info("[main] spp server started on channel %d",
+                         self.spp.channel)
+            except Exception as exc:
+                log.error("SPP start failed (HID still OK): %s", exc)
+                self.spp = None
         log.info("ready — pair from host as '%s'", self.args.alias)
         self._send_thread = threading.Thread(
             target=self._send_loop, name="report-pump", daemon=True
@@ -176,9 +201,18 @@ class Controller:
         # GLib main loop owns the main thread (needed for Profile1 callbacks).
         self.server.serve()
 
+    @staticmethod
+    def _spp_log(msg: str) -> None:
+        log.info("%s", msg)
+
     def stop(self) -> None:
         log.info("stopping")
         self._stop.set()
+        if self.spp is not None:
+            try:
+                self.spp.stop()
+            except Exception as exc:
+                log.warning("SPP stop failed: %s", exc)
         self.server.stop()
         self._reader.stop()
 
