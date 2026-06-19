@@ -28,3 +28,9 @@ sunshine:
   # Plaintext password lives OUTSIDE git, mode 0600.
   secret_file: "/home/aaron/.config/slothos-roms/sunshine.secret"
   # password: "plaintext"   # uncomment to inline (NOT recommended)
+# Phase C external service proxies (used by device's cve_lookup / shodan_query
+# tools via the LAN-fallback path). Mode-0600 file pattern, same as sunshine.
+shodan:
+  secret_file: "/home/aaron/.config/slothos-roms/shodan.secret"
+cve:
+  upstream_url: "https://cve.circl.lu/api/search"

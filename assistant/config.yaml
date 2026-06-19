@@ -23,6 +23,12 @@ spp_bridge_url: http://127.0.0.1:8447
 # Soft failover timeout for the SPP relay path before we try LAN.
 escalate_relay_timeout_s: 30
 
+# Phase C internet-dependent tool endpoints (LAN fallback path). The phone
+# SPP relay path uses these tools' upstream URLs directly, so these are only
+# used when the phone is unreachable.
+lappy_cve_proxy_url: http://192.168.0.33:8444/api/cve
+lappy_shodan_proxy_url: http://192.168.0.33:8444/api/shodan
+
 # Agent loop bounds.
 max_steps: 8                 # hard cap on tool-call turns per user message
 max_tool_calls_per_conv: 50  # kills runaway shell loops

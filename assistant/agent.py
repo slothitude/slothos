@@ -296,6 +296,13 @@ def build_agent_from_config(cfg: Dict[str, Any], log_fn: Optional[Callable[[str]
         relay_timeout=float(cfg.get("escalate_relay_timeout_s", 30) or 30),
     )
 
+    # Phase C: internet-dependent tool endpoints (LAN fallback for cve_lookup
+    # and shodan_query when the phone SPP relay is unavailable).
+    tools.configure_internet_tools(
+        lappy_cve_proxy_url=str(cfg.get("lappy_cve_proxy_url", "") or ""),
+        lappy_shodan_proxy_url=str(cfg.get("lappy_shodan_proxy_url", "") or ""),
+    )
+
     return Agent(
         client=client,
         system_prompt=system_prompt,

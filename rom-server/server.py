@@ -557,6 +557,169 @@ async def moonlight_setup_md():
     )
 
 
+# ---------- Phase C: pen-test recon proxies (CVE + Shodan) ----------
+# These endpoints proxy requests to upstream recon APIs so the device's
+# cve_lookup / shodan_query tools get compact responses without holding
+# API keys or doing JSON parsing on the H700. Both reuse HTTP_CLIENT from
+# lifespan(). circl.lu responses get a 5s in-memory cache; Shodan always
+# revalidates because the per-IP query cost is metered.
+
+_CVE_UPSTREAM = CFG.get("cve", {}).get("upstream_url", "https://cve.circl.lu/api/search")
+_SHODAN_CFG = CFG.get("shodan", {}) or {}
+
+# Simple in-memory cache: {(q_lower): (timestamp, payload)}. circl.lu is a
+# free, no-key API and rate-limits; 5 seconds of cache absorbs repeat
+# queries within a single user turn.
+_cve_cache: dict = {}
+_CVE_CACHE_TTL = 5.0
+
+
+def _load_shodan_key() -> str:
+    """Read the Shodan API key from the configured secret_file. Empty if unset."""
+    secret_path = _SHODAN_CFG.get("secret_file") or ""
+    if not secret_path:
+        return ""
+    p = Path(secret_path)
+    if not p.is_file():
+        return ""
+    try:
+        return p.read_text(encoding="utf-8").strip()
+    except OSError:
+        return ""
+
+
+@app.get("/api/cve")
+async def cve_search(q: str = Query(..., min_length=1, max_length=128)):
+    """Proxy to cve.circl.lu/api/search/<q>. Returns compact {q, hits:[{id, cvss, summary}]}."""
+    import urllib.parse as _up
+    qlow = q.strip().lower()
+    now = time.time()
+    cached = _cve_cache.get(qlow)
+    if cached and (now - cached[0]) < _CVE_CACHE_TTL:
+        return cached[1]
+
+    if HTTP_CLIENT is None:
+        raise HTTPException(503, "HTTP client not initialised")
+
+    upstream = _CVE_UPSTREAM.rstrip("/") + "/" + _up.quote(q.strip())
+    try:
+        resp = await HTTP_CLIENT.get(upstream, timeout=15.0)
+    except httpx.HTTPError as exc:
+        raise HTTPException(502, f"cve upstream error: {exc}")
+
+    if resp.status_code == 429:
+        raise HTTPException(429, "cve upstream rate-limited; try again in a moment")
+    if resp.status_code != 200:
+        raise HTTPException(resp.status_code, f"cve upstream HTTP {resp.status_code}")
+
+    try:
+        raw = resp.json()
+    except ValueError:
+        raise HTTPException(502, "cve upstream returned non-JSON")
+
+    hits = []
+    if isinstance(raw, list):
+        for item in raw[:20]:
+            if not isinstance(item, dict):
+                continue
+            hits.append({
+                "id": item.get("id") or "",
+                "cvss": item.get("cvss") if isinstance(item.get("cvss"), (int, float)) else None,
+                "summary": (item.get("summary") or "").strip().split("\n", 1)[0][:300],
+            })
+    payload = {"q": q.strip(), "hits": hits}
+    _cve_cache[qlow] = (now, payload)
+    return payload
+
+
+@app.get("/api/shodan")
+async def shodan_lookup(target: str = Query(..., min_length=1, max_length=128)):
+    """Proxy to api.shodan.io/shodan/host/<target>. Holds the API key.
+
+    Returns {ip, org, os, ports:[{port, transport, service, product}], vulns:[...]}.
+    HTTP 502 if Shodan returns non-200; preserves Shodan's status in the body.
+    """
+    import urllib.parse as _up
+    api_key = _load_shodan_key()
+    if not api_key:
+        raise HTTPException(503, "Shodan API key not configured (server-side)")
+
+    if HTTP_CLIENT is None:
+        raise HTTPException(503, "HTTP client not initialised")
+
+    url = (
+        "https://api.shodan.io/shodan/host/"
+        + _up.quote(target.strip())
+        + "?key=" + api_key
+    )
+    try:
+        resp = await HTTP_CLIENT.get(url, timeout=15.0)
+    except httpx.HTTPError as exc:
+        raise HTTPException(502, f"shodan upstream error: {exc}")
+
+    if resp.status_code != 200:
+        return JSONResponse(
+            status_code=502,
+            content={
+                "target": target.strip(),
+                "upstream_status": resp.status_code,
+                "detail": resp.text[:300],
+            },
+        )
+
+    try:
+        raw = resp.json()
+    except ValueError:
+        raise HTTPException(502, "shodan upstream returned non-JSON")
+
+    if not isinstance(raw, dict):
+        return {"target": target.strip(), "raw": raw}
+
+    services = {}
+    port_set = set()
+    for d in raw.get("data") or []:
+        if not isinstance(d, dict):
+            continue
+        port = d.get("port")
+        transport = d.get("transport") or "?"
+        if port is None:
+            continue
+        key = (port, transport)
+        port_set.add(key)
+        services[key] = {
+            "port": port,
+            "transport": transport,
+            "service": d.get("_shodan", {}).get("module") or d.get("product") or "?",
+            "product": " ".join(
+                str(s) for s in [
+                    d.get("product"), d.get("version"), d.get("cpe23")
+                ] if s
+            ).strip(),
+        }
+    # Fall back to the simple numeric `ports` list if there was no `data`.
+    ports_out: list = list(services.values())
+    if not ports_out:
+        for p in (raw.get("ports") or [])[:30]:
+            if isinstance(p, dict):
+                ports_out.append(p)
+            else:
+                ports_out.append({"port": p, "transport": "?", "service": "?", "product": ""})
+
+    vulns = raw.get("vulns") or []
+    if isinstance(vulns, dict):
+        vuln_list = list(vulns.keys())[:10]
+    else:
+        vuln_list = [str(v) for v in vulns[:10]]
+
+    return {
+        "ip": raw.get("ip_str") or target.strip(),
+        "org": raw.get("org") or "",
+        "os": raw.get("os") or "",
+        "ports": ports_out[:30],
+        "vulns": vuln_list,
+    }
+
+
 # ---------- Static mount (EmulatorJS bundle) ----------
 
 if EMUJS_DIR.is_dir():
