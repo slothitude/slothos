@@ -5,10 +5,23 @@
 # path by setting SLOTHOS_ASSISTANT_CONFIG in the systemd unit environment.
 
 ollama_url: http://192.168.0.33:11434
-# qwen2.5-coder:7b does NOT emit proper tool_calls (outputs tool-shaped text
-# in content instead). qwen3:8b is the smallest Qwen on Lappy with working
-# native tool-calling. Swap via this single line.
+# Lappy hosts the inference. The device-side qwen3:0.6b experiment (Phase B
+# local-run attempt) is parked — the 0.6b couldn't emit native tool_calls
+# reliably and ran below the 1 tok/s threshold with thinking disabled. The
+# slothos-ollama.service unit + /mnt/vendor/ollama blobs stay on disk so a
+# future larger model can be tried without reinstalling.
 model: qwen3:8b
+
+# Phase B escalation target — kept for the escalate_to_lappy tool even though
+# the local model is currently Lappy itself. If we later point ollama_url at
+# a smaller local model, this is what escalate_to_lappy defers to.
+lappy_ollama_url: http://192.168.0.33:11434
+lappy_model: qwen3:8b
+# Localhost HTTP bridge into the bt_gamepad SPP server (Phase B.4). Empty
+# disables the phone-relay path; escalate_to_lappy falls through to LAN.
+spp_bridge_url: http://127.0.0.1:8447
+# Soft failover timeout for the SPP relay path before we try LAN.
+escalate_relay_timeout_s: 30
 
 # Agent loop bounds.
 max_steps: 8                 # hard cap on tool-call turns per user message
@@ -34,3 +47,25 @@ llm_timeout: 180
 # Warm the model on daemon startup with a 1-token prompt. First user turn
 # then skips the cold-load penalty.
 warm_on_start: true
+
+# Telegram bot — optional. If telegram_bot_token is empty (or the
+# telegram_secret_file is missing/empty), the bot thread doesn't start.
+# Get a token from @BotFather on Telegram.
+# NOTE: this file is parsed by a stdlib mini-parser (agent._load_config),
+# not real YAML — DO NOT quote values. Leave the value blank after the
+# colon to mean "empty string".
+telegram_bot_token:
+# Alternative: path to a mode-0600 file containing the token (same pattern
+# as Sunshine's secret_file). Use this if you don't want the token in config.
+telegram_secret_file:
+# Comma-separated list of numeric Telegram chat IDs allowed to use the bot.
+# Empty = bot starts but denies ALL messages. Find your chat_id by messaging
+# @userinfobot on Telegram.
+telegram_allowed_chat_ids:
+# Default chat_id for the agent's proactive send_telegram tool (push
+# notifications). Set to your own chat_id so the agent can alert you.
+# 0 = send_telegram tool returns "not configured".
+telegram_notify_chat_id: 0
+# Long-poll timeout (seconds) for getUpdates. Telegram caps at 50.
+telegram_poll_timeout: 30
+

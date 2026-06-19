@@ -39,6 +39,17 @@ except Exception as _spp_import_exc:  # pragma: no cover (defensive)
 else:
     _SPP_IMPORT_EXC = None
 
+# SPP HTTP bridge (Phase B.4) — optional. Lets the assistant daemon call
+# into our SppServer via a localhost HTTP endpoint. If the import fails
+# (or the SPP server isn't up), HID still works.
+try:
+    from spp_http import SppHttpBridge
+except Exception as _bridge_import_exc:  # pragma: no cover (defensive)
+    SppHttpBridge = None  # type: ignore[assignment]
+    _BRIDGE_IMPORT_EXC = _bridge_import_exc
+else:
+    _BRIDGE_IMPORT_EXC = None
+
 log = logging.getLogger("bt_gamepad")
 
 HERE = Path(__file__).resolve().parent
@@ -121,6 +132,7 @@ class Controller:
         self.server.on_connect = self._on_connect
         self._send_thread: threading.Thread | None = None
         self.spp: "SppServer | None" = None
+        self.spp_bridge: "SppHttpBridge | None" = None
 
     def _on_connect(self) -> None:
         """Called from the accept loop when a host fully connects. Mark the
@@ -193,6 +205,21 @@ class Controller:
             except Exception as exc:
                 log.error("SPP start failed (HID still OK): %s", exc)
                 self.spp = None
+            # Phase B.4: start the localhost HTTP bridge wrapping the
+            # SppServer. Wrapped in try/except like the SPP start — a
+            # failure here never takes HID down.
+            if SppHttpBridge is None:
+                log.warning("spp bridge disabled (import failed: %s)",
+                            _BRIDGE_IMPORT_EXC)
+            elif self.spp is None:
+                log.warning("spp bridge disabled (spp server not running)")
+            else:
+                try:
+                    self.spp_bridge = SppHttpBridge(spp=self.spp, port=8447)
+                    self.spp_bridge.start()
+                except Exception as exc:
+                    log.error("spp bridge start failed (HID still OK): %s", exc)
+                    self.spp_bridge = None
         log.info("ready — pair from host as '%s'", self.args.alias)
         self._send_thread = threading.Thread(
             target=self._send_loop, name="report-pump", daemon=True
@@ -213,6 +240,11 @@ class Controller:
                 self.spp.stop()
             except Exception as exc:
                 log.warning("SPP stop failed: %s", exc)
+        if self.spp_bridge is not None:
+            try:
+                self.spp_bridge.stop()
+            except Exception as exc:
+                log.warning("spp bridge stop failed: %s", exc)
         self.server.stop()
         self._reader.stop()
 

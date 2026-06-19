@@ -285,6 +285,17 @@ def build_agent_from_config(cfg: Dict[str, Any], log_fn: Optional[Callable[[str]
         model=cfg["model"],
         timeout=float(cfg.get("llm_timeout", 90)),
     )
+
+    # Phase B: pass escalation config (Lappy LAN + phone SPP relay bridge)
+    # to the tool registry. Empty values disable escalate_to_lappy's
+    # corresponding paths. Mirrors the configure_telegram(...) pattern.
+    tools.configure_escalation(
+        lappy_url=str(cfg.get("lappy_ollama_url", "") or ""),
+        lappy_model=str(cfg.get("lappy_model", "") or ""),
+        spp_bridge_url=str(cfg.get("spp_bridge_url", "") or ""),
+        relay_timeout=float(cfg.get("escalate_relay_timeout_s", 30) or 30),
+    )
+
     return Agent(
         client=client,
         system_prompt=system_prompt,
