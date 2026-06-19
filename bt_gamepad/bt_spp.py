@@ -28,7 +28,6 @@ from __future__ import annotations
 import json
 import logging
 import socket
-import struct
 import threading
 import uuid as _uuid
 from pathlib import Path
@@ -55,16 +54,10 @@ SPP_PROFILE_PATH = "/org/slothos/spp"
 # blow-up on a malformed peer).
 MAX_MSG_BYTES = 64 * 1024
 
-# Raw AF_BLUETOOTH constants (linux/rfcomm.h). Stdlib ``socket`` does NOT
-# expose SOL_RFCOMM / RFCOMM_LM, so we define them as integers — same
-# pattern as bt_l2cap_v2.py for L2CAP.
+# Raw AF_BLUETOOTH constants (linux/rfcomm.h). Stdlib ``socket`` exposes
+# AF_BLUETOOTH on Linux but not BTPROTO_RFCOMM, so we keep the int here.
 AF_BLUETOOTH = 31
 BTPROTO_RFCOMM = 3
-SOL_RFCOMM = 18
-RFCOMM_LM = 3
-RFCOMM_LM_AUTH = 0x0002
-RFCOMM_LM_ENCRYPT = 0x0004
-RFCOMM_LM_TRUSTED = 0x0008
 
 HERE = Path(__file__).resolve().parent
 DEFAULT_SDP_RECORD = str(HERE / "sdp_record_spp.xml")
@@ -75,18 +68,20 @@ REQUEST_TIMEOUT_S = 30.0
 
 
 class _SppProfile(dbus.service.Object):
-    """Minimal org.bluez.Profile1 for SPP — like BluezProfile but for SPP.
+    """Minimal org.bluez.Profile1 for SPP.
 
-    BlueZ hands us a file descriptor on NewConnection; for SPP we actually
-    use it (unlike HID, where we open our own L2CAP sockets). However,
-    binding our own RFCOMM socket and accepting there is simpler and
-    matches the HID path's style, so we close BlueZ's fd and let our own
-    accept loop claim the channel.
+    BlueZ hands us a file descriptor on NewConnection; we wrap it as a
+    Python socket and hand it off to :class:`SppServer`'s reader loop.
+    This is the BlueZ-intended path for SPP — the alternative (binding
+    our own RFCOMM socket) loses the race for the channel because
+    registering Profile1 for the well-known SPP UUID causes BlueZ to
+    intercept incoming connections itself.
     """
 
-    def __init__(self, bus, path) -> None:
+    def __init__(self, bus, path, spp: "SppServer") -> None:
         dbus.service.Object.__init__(self, bus, path)
         self.path = path
+        self.spp = spp
 
     @dbus.service.method("org.bluez.Profile1", in_signature="", out_signature="")
     def Release(self) -> None:
@@ -98,18 +93,50 @@ class _SppProfile(dbus.service.Object):
 
     @dbus.service.method("org.bluez.Profile1", in_signature="oha{sv}", out_signature="")
     def NewConnection(self, path, fd, properties) -> None:
-        # We open our own RFCOMM socket; close the one BlueZ handed us.
-        try:
-            os_fd = fd.take()
-            import os as _os
-            _os.close(os_fd)
-        except Exception as exc:
-            log.debug("SPP NewConnection fd close failed: %s", exc)
         log.info("SPP Profile1.NewConnection path=%s", path)
+        try:
+            raw_fd = fd.take()
+        except Exception as exc:
+            log.warning("SPP NewConnection fd.take() failed: %s", exc)
+            return
+        import os as _os
+        try:
+            # Dup the fd and wrap as a Python socket. fromfd takes its own
+            # dup so we close raw_fd afterwards; the new socket owns its
+            # independent fd and will be closed by SppServer on disconnect.
+            conn = socket.fromfd(raw_fd, AF_BLUETOOTH, socket.SOCK_STREAM, BTPROTO_RFCOMM)
+            _os.close(raw_fd)
+        except OSError as exc:
+            log.warning("SPP NewConnection fd->socket failed: %s", exc)
+            try:
+                _os.close(raw_fd)
+            except OSError:
+                pass
+            return
+        # Hand off to the SppServer. _accept_from_profile spawns its own
+        # reader thread, so this method returns immediately and does not
+        # block the BlueZ DBus main loop.
+        if self.spp is not None:
+            self.spp._accept_from_profile(conn, path)
+        else:
+            try:
+                conn.close()
+            except Exception:
+                pass
 
     @dbus.service.method("org.bluez.Profile1", in_signature="o", out_signature="")
     def RequestDisconnection(self, path) -> None:
         log.info("SPP Profile1.RequestDisconnection path=%s", path)
+        # BlueZ signals the peer disconnected; the reader thread will see
+        # recv() return b"" and tear down self._client on its own.
+        if self.spp is not None:
+            with self.spp._client_lock:
+                client = self.spp._client
+            if client is not None:
+                try:
+                    client.shutdown(socket.SHUT_RDWR)
+                except OSError:
+                    pass
 
 
 class PendingRequests:
@@ -164,7 +191,9 @@ class PendingRequests:
 
 
 class SppServer:
-    """Owns the SPP Profile1 registration + RFCOMM socket + accept loop."""
+    """Owns the SPP Profile1 registration and serves each connection BlueZ
+    hands us via :class:`_SppProfile`. ``NewConnection`` runs on the BlueZ
+    DBus thread; the reader loop runs on a per-connection daemon thread."""
 
     def __init__(
         self,
@@ -178,10 +207,8 @@ class SppServer:
         self.sdp_record_path = Path(sdp_record_path)
         self.channel = channel
         self.profile: Optional[_SppProfile] = None
-        self.sock: Optional[socket.socket] = None
         self._client: Optional[socket.socket] = None
         self._client_lock = threading.Lock()
-        self._accept_thread: Optional[threading.Thread] = None
         self._stop = threading.Event()
         self.pending = PendingRequests()
         # Outbound handler registry: phone-originated request types we
@@ -224,58 +251,45 @@ class SppServer:
             "RequireAuthentication": dbus.Boolean(True),
             "RequireAuthorization": dbus.Boolean(False),
         }
-        self.profile = _SppProfile(self._bus, SPP_PROFILE_PATH)
+        self.profile = _SppProfile(self._bus, SPP_PROFILE_PATH, spp=self)
         manager.RegisterProfile(SPP_PROFILE_PATH, SPP_UUID, opts)
         self._log(logging.INFO, "SPP Profile1 registered (UUID %s)", SPP_UUID)
 
-    # ---------- RFCOMM socket ----------
+    # ---------- connection hand-off (BlueZ NewConnection) ----------
 
-    def _bind_rfcomm(self) -> socket.socket:
-        sock = socket.socket(AF_BLUETOOTH, socket.SOCK_STREAM, BTPROTO_RFCOMM)
-        flags = RFCOMM_LM_AUTH | RFCOMM_LM_ENCRYPT | RFCOMM_LM_TRUSTED
+    def _accept_from_profile(self, conn: socket.socket, cinfo) -> None:
+        """Called by :class:`_SppProfile` on the BlueZ DBus thread when a
+        peer connects. Spawns a reader thread and returns immediately so
+        the main loop is not blocked. Single-owner: a second connection
+        while one is active is rejected with an immediate close.
+        """
+        with self._client_lock:
+            if self._client is not None:
+                self._log(logging.INFO,
+                          "SPP second connection from %s rejected (busy)", cinfo)
+                try:
+                    conn.close()
+                except Exception:
+                    pass
+                return
+            self._client = conn
+        self._log(logging.INFO, "SPP client connected from %s", cinfo)
+        thread = threading.Thread(
+            target=self._serve_client, args=(conn, cinfo),
+            name="spp-client", daemon=True,
+        )
+        thread.start()
+
+    def _serve_client(self, conn: socket.socket, cinfo) -> None:
+        """Reader-loop wrapper. Clears ``self._client`` when the peer goes away."""
         try:
-            sock.setsockopt(SOL_RFCOMM, RFCOMM_LM, struct.pack("i", flags))
-            self._log(logging.INFO,
-                      "RFCOMM ch %d: LM=0x%x (auth|encrypt|trusted)", self.channel, flags)
-        except OSError as exc:
-            self._log(logging.WARNING, "RFCOMM_LM setsockopt failed: %s (continuing)", exc)
-        # Bind to BDADDR_ANY; kernel picks the local adapter.
-        sock.bind(("00:00:00:00:00:00", self.channel))
-        sock.listen(1)
-        self._log(logging.INFO, "RFCOMM listening on channel %d", self.channel)
-        return sock
-
-    # ---------- accept loop ----------
-
-    def _accept_loop(self) -> None:
-        assert self.sock is not None
-        while not self._stop.is_set():
-            try:
-                conn, cinfo = self.sock.accept()
-            except OSError as exc:
-                if not self._stop.is_set():
-                    self._log(logging.WARNING, "SPP accept error: %s — retrying", exc)
-                    import time as _time
-                    _time.sleep(1.0)
-                continue
-            with self._client_lock:
-                if self._client is not None:
-                    # Single-owner model: reject the second connection.
-                    self._log(logging.INFO,
-                              "SPP second connection from %s rejected (busy)", cinfo)
-                    try:
-                        conn.close()
-                    except Exception:
-                        pass
-                    continue
-                self._client = conn
-            self._log(logging.INFO, "SPP client connected from %s", cinfo)
-            # Run the reader loop inline; only one client at a time.
             self._client_thread(conn, cinfo)
+        finally:
             with self._client_lock:
-                self._client = None
-                self.client_info = None
-            self._log(logging.INFO, "SPP client disconnected; re-listening")
+                if self._client is conn:
+                    self._client = None
+                    self.client_info = None
+            self._log(logging.INFO, "SPP client disconnected; ready for next")
 
     def _client_thread(self, conn: socket.socket, cinfo) -> None:
         """Read newline-delimited JSON; dispatch; write replies."""
@@ -359,7 +373,8 @@ class SppServer:
     # ---------- public API ----------
 
     def start(self) -> None:
-        """Register profile + bind socket + spawn accept thread.
+        """Register the SPP Profile1. Connection hand-off happens via
+        :class:`_SppProfile`.\\ ``NewConnection`` on the BlueZ DBus thread.
 
         Wrapped in try/except by :func:`main` callers so that a failure
         here never takes down the HID stack.
@@ -369,20 +384,10 @@ class SppServer:
         except Exception as exc:
             self._log(logging.ERROR, "SPP profile registration failed: %s", exc)
             raise
-        self.sock = self._bind_rfcomm()
-        self._accept_thread = threading.Thread(
-            target=self._accept_loop, name="spp-accept", daemon=True,
-        )
-        self._accept_thread.start()
 
     def stop(self) -> None:
         self._stop.set()
         self.pending.cancel_all()
-        if self.sock is not None:
-            try:
-                self.sock.close()
-            except Exception:
-                pass
         with self._client_lock:
             if self._client is not None:
                 try:
@@ -390,8 +395,6 @@ class SppServer:
                 except Exception:
                     pass
                 self._client = None
-        if self._accept_thread is not None:
-            self._accept_thread.join(timeout=2.0)
         # Unregister the BlueZ profile so a restart is clean.
         if self._bus is not None and self.profile is not None:
             try:
