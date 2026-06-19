@@ -55,9 +55,12 @@ SPP_PROFILE_PATH = "/org/slothos/spp"
 # blow-up on a malformed peer).
 MAX_MSG_BYTES = 64 * 1024
 
-# Raw AF_BLUETOOTH constants (linux/rfcomm.h).
+# Raw AF_BLUETOOTH constants (linux/rfcomm.h). Stdlib ``socket`` does NOT
+# expose SOL_RFCOMM / RFCOMM_LM, so we define them as integers — same
+# pattern as bt_l2cap_v2.py for L2CAP.
 AF_BLUETOOTH = 31
 BTPROTO_RFCOMM = 3
+SOL_RFCOMM = 18
 RFCOMM_LM = 3
 RFCOMM_LM_AUTH = 0x0002
 RFCOMM_LM_ENCRYPT = 0x0004
@@ -231,7 +234,7 @@ class SppServer:
         sock = socket.socket(AF_BLUETOOTH, socket.SOCK_STREAM, BTPROTO_RFCOMM)
         flags = RFCOMM_LM_AUTH | RFCOMM_LM_ENCRYPT | RFCOMM_LM_TRUSTED
         try:
-            sock.setsockopt(socket.SOL_RFCOMM, RFCOMM_LM, struct.pack("i", flags))
+            sock.setsockopt(SOL_RFCOMM, RFCOMM_LM, struct.pack("i", flags))
             self._log(logging.INFO,
                       "RFCOMM ch %d: LM=0x%x (auth|encrypt|trusted)", self.channel, flags)
         except OSError as exc:
