@@ -3,3 +3,6 @@ __pycache__/
 .venv/
 *.import
 .godot/
+
+# Scratch / debug output
+/data/
