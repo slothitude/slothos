@@ -10,9 +10,17 @@
 Description=SlothOS WiFi Access Point (hostapd)
 After=network-online.target
 Wants=network-online.target dnsmasq.service
+# Run AFTER wpa_supplicant would have stopped (we disable it via install.sh,
+# but if anything restarts it, ordering after it stops is safer).
+Conflicts=wpa_supplicant.service
 
 [Service]
 Type=simple
+# Critical: disconnect wlan0 from any existing association (e.g. home WiFi)
+# before hostapd tries to claim it for AP mode. Without this, hostapd starts
+# but the interface stays in managed mode and the AP never beacons.
+ExecStartPre=/sbin/iw dev wlan0 disconnect
+ExecStartPre=/sbin/ip link set wlan0 down
 ExecStartPre=/sbin/ip link set wlan0 up
 ExecStartPre=/sbin/ip addr flush dev wlan0
 ExecStartPre=/sbin/ip addr add 192.168.4.1/24 dev wlan0

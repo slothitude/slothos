@@ -3,10 +3,12 @@
 # phone/laptop on the AP can play games at mobile-class CPU speed.
 #
 # Port 80 (no HTTPS in v1 — AP is an isolated island, no router/internet).
-# Working directory is the document root.
+# Uses python3 http.server (via serve.py) instead of busybox httpd because
+# the device rootfs is too tight to apt-install busybox alongside the
+# 296 MB EmulatorJS bundle. python3 is already on device for the assistant.
 
 [Unit]
-Description=SlothOS on-device EmulatorJS server (busybox httpd)
+Description=SlothOS on-device EmulatorJS server (python3 http.server)
 After=slothos-ap.service slothos-emujs-scan.service
 Wants=slothos-ap.service
 Requires=slothos-emujs-scan.service
@@ -14,7 +16,7 @@ Requires=slothos-emujs-scan.service
 [Service]
 Type=simple
 WorkingDirectory=/usr/local/slothos/emujs-server
-ExecStart=/bin/busybox httpd -f -p 80 -h /usr/local/slothos/emujs-server/ -c httpd.conf
+ExecStart=/usr/bin/python3 /usr/local/slothos/emujs-server/serve.py /usr/local/slothos/emujs-server 80
 Restart=on-failure
 RestartSec=3
 
