@@ -21,7 +21,7 @@ const POLL_INTERVAL := 0.2
 # Reuse search.gd's keyboard layout — proven to work on the RG35XX H D-pad.
 const KB_ROWS := [["Q","W","E","R","T","Y","U","I","O","P"],
 				  ["A","S","D","F","G","H","J","K","L","⌫"],
-				  ["Z","X","C","V","B","N","M",".","_","↵"]]
+				  ["Z","X","C","V","B","N","M",".","_","SEND"]]
 
 # Patterns that gate the *user's* submitted text. The agent itself can still
 # request these via run_shell — this gate only fires at the trust boundary we
@@ -98,7 +98,7 @@ func _apply_key(label: String) -> void:
 		"⌫":
 			if _draft.length() > 0:
 				_draft = _draft.substr(0, _draft.length() - 1)
-		"↵":
+		"SEND":
 			_on_send_pressed()
 			return
 		"_":
@@ -156,17 +156,7 @@ func _input(event: InputEvent) -> void:
 			_move_kb(-10)
 			_mark_input_handled()
 		elif event.is_action_pressed("ui_down"):
-			if _kb_index / 10 >= 2:
-				_focus_in_kb = false
-				send_button.grab_focus()
-				_update_focus_visual()
-			else:
-				_move_kb(10)
-			_mark_input_handled()
-	else:
-		if event.is_action_pressed("ui_up"):
-			_focus_in_kb = true
-			_update_focus_visual()
+			_move_kb(10)
 			_mark_input_handled()
 
 

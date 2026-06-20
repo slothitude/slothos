@@ -101,5 +101,5 @@ grow_horizontal = 2
 grow_vertical = 0
 theme_override_colors/font_color = Color(0.6, 0.75, 0.9, 0.6)
 theme_override_font_sizes/font_size = 11
-text = "D-pad: type    ○: send/cancel    ×: back"
+text = "D-pad + ○: type    SEND key or ○ on SEND: submit    ×: back"
 horizontal_alignment = 1
