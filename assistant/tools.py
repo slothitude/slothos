@@ -871,19 +871,59 @@ def _spp_or_lan_get(
         return "LAN error: %s" % e
 
 
-def _parse_cve_body(body: str, query: str) -> str:
-    """Parse circl.lu raw OR Lappy proxy JSON into a compact summary.
+def _vl_record_to_compact(item: dict) -> dict:
+    """Normalize a CVE-RECORD 5.1 from Vulnerability-Lookup into the
+    compact {id, cvss, summary} shape. Mirrors rom-server's helper."""
+    cve_meta = item.get("cveMetadata") if isinstance(item.get("cveMetadata"), dict) else {}
+    cid = cve_meta.get("cveId") or item.get("id") or ""
 
-    - circl.lu: list of {id, cvss, summary}.
-    - Lappy proxy: {"q": "...", "hits": [{id, cvss, summary}]}.
+    cna = (item.get("containers") or {}).get("cna") or {}
+    descs = cna.get("descriptions") or []
+    summary = ""
+    if descs and isinstance(descs[0], dict):
+        summary = descs[0].get("value") or ""
+    summary = (summary or "").strip().split("\n", 1)[0][:200]
+
+    cvss = None
+    for m in cna.get("metrics") or []:
+        if not isinstance(m, dict):
+            continue
+        for vk in ("cvssV4_0", "cvssV3_1", "cvssV3_0", "cvssV2"):
+            v = m.get(vk) or {}
+            bs = v.get("baseScore") if isinstance(v, dict) else None
+            if isinstance(bs, (int, float)) and (cvss is None or bs > cvss):
+                cvss = bs
+    return {"id": cid, "cvss": cvss, "summary": summary}
+
+
+def _parse_cve_body(body: str, query: str) -> str:
+    """Parse Vulnerability-Lookup raw OR Lappy proxy JSON into a compact summary.
+
+    - VL raw (SPP path): {"metadata":..., "data":[<CVE-RECORD>]} OR a bare
+      list of CVE-RECORDs (legacy circl.lu shape, defensive).
+    - Lappy proxy (LAN path): {"q": "...", "hits": [{id, cvss, summary}]}.
     """
     try:
         data = json.loads(body)
     except json.JSONDecodeError:
         return "cve_lookup: bad response (first 200 bytes):\n%s" % body[:200]
-    hits = data.get("hits") if isinstance(data, dict) else data
+
+    # Shape 1: Lappy compact proxy.
+    if isinstance(data, dict) and isinstance(data.get("hits"), list):
+        hits = data["hits"]
+    # Shape 2: VL raw upstream.
+    elif isinstance(data, dict) and isinstance(data.get("data"), list):
+        hits = [_vl_record_to_compact(r) for r in data["data"] if isinstance(r, dict)]
+    # Shape 3: legacy list-of-records.
+    elif isinstance(data, list):
+        hits = [_vl_record_to_compact(r) if isinstance(r, dict) and "cveMetadata" in r
+                else r for r in data]
+    else:
+        return "cve_lookup: no hits for '%s'" % query
+
     if not isinstance(hits, list):
         return "cve_lookup: no hits for '%s'" % query
+
     lines: List[str] = []
     for h in hits[:10]:
         if not isinstance(h, dict):
@@ -912,8 +952,10 @@ def cve_lookup(query: str) -> str:
     if not _lappy_cve_proxy_url and not _spp_bridge_url:
         return "cve_lookup not configured (no LAN proxy and no SPP bridge)"
 
-    # SPP upstream URL (phone hits circl.lu directly).
-    upstream = "https://cve.circl.lu/api/search/" + urllib.parse.quote(q)
+    # SPP upstream URL (phone hits Vulnerability-Lookup directly).
+    # cve.circl.lu/api/search was retired 2026-06-20; the new API is at
+    # vulnerability.circl.lu/api/vulnerability/fulltext?q=<q>.
+    upstream = "https://vulnerability.circl.lu/api/vulnerability/fulltext?q=" + urllib.parse.quote(q) + "&per_page=10"
     # LAN proxy URL (Lappy parses circl.lu server-side).
     if _lappy_cve_proxy_url:
         sep = "&" if "?" in _lappy_cve_proxy_url else "?"

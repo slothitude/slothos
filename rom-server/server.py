@@ -563,8 +563,15 @@ async def moonlight_setup_md():
 # API keys or doing JSON parsing on the H700. Both reuse HTTP_CLIENT from
 # lifespan(). circl.lu responses get a 5s in-memory cache; Shodan always
 # revalidates because the per-IP query cost is metered.
+#
+# Upstream migrated 2026-06-20: cve.circl.lu/api/search/<q> was retired
+# (the host replaced it with a Vulnerability-Lookup SPA returning HTML).
+# New endpoint is vulnerability.circl.lu/api/vulnerability/fulltext?q=<q>
+# which returns CVE-RECORD 5.1 JSON inside {"metadata":..., "data":[...]}.
 
-_CVE_UPSTREAM = CFG.get("cve", {}).get("upstream_url", "https://cve.circl.lu/api/search")
+_CVE_UPSTREAM = CFG.get("cve", {}).get(
+    "upstream_url", "https://vulnerability.circl.lu/api/vulnerability/fulltext"
+)
 _SHODAN_CFG = CFG.get("shodan", {}) or {}
 
 # Simple in-memory cache: {(q_lower): (timestamp, payload)}. circl.lu is a
@@ -588,9 +595,43 @@ def _load_shodan_key() -> str:
         return ""
 
 
+def _vl_record_to_hit(item: dict) -> dict:
+    """Normalize a CVE-RECORD 5.1 (Vulnerability-Lookup) or legacy circl.lu
+    dict into the compact {id, cvss, summary} shape the device expects."""
+    # CVE-RECORD: cveMetadata.cveId
+    cve_meta = item.get("cveMetadata") if isinstance(item.get("cveMetadata"), dict) else {}
+    cid = cve_meta.get("cveId") or item.get("id") or ""
+
+    # Description: containers.cna.descriptions[0].value (CVE-RECORD)
+    desc = item.get("summary") or ""  # legacy
+    if not desc:
+        cna = (item.get("containers") or {}).get("cna") or {}
+        descs = cna.get("descriptions") or []
+        if descs and isinstance(descs[0], dict):
+            desc = descs[0].get("value") or ""
+    desc = (desc or "").strip().split("\n", 1)[0][:300]
+
+    # CVSS: pick the highest baseScore from cna.metrics[*].cvssV{2,3_0,3_1,4_0}.baseScore
+    cvss = item.get("cvss")  # legacy
+    if not isinstance(cvss, (int, float)):
+        cvss = None
+        cna = (item.get("containers") or {}).get("cna") or {}
+        for m in cna.get("metrics") or []:
+            if not isinstance(m, dict):
+                continue
+            for vk in ("cvssV4_0", "cvssV3_1", "cvssV3_0", "cvssV2"):
+                v = m.get(vk) or {}
+                bs = v.get("baseScore") if isinstance(v, dict) else None
+                if isinstance(bs, (int, float)) and (cvss is None or bs > cvss):
+                    cvss = bs
+
+    return {"id": cid, "cvss": cvss, "summary": desc}
+
+
 @app.get("/api/cve")
 async def cve_search(q: str = Query(..., min_length=1, max_length=128)):
-    """Proxy to cve.circl.lu/api/search/<q>. Returns compact {q, hits:[{id, cvss, summary}]}."""
+    """Proxy to Vulnerability-Lookup (vulnerability.circl.lu/api/vulnerability/fulltext).
+    Returns compact {q, hits:[{id, cvss, summary}]}."""
     import urllib.parse as _up
     qlow = q.strip().lower()
     now = time.time()
@@ -601,7 +642,8 @@ async def cve_search(q: str = Query(..., min_length=1, max_length=128)):
     if HTTP_CLIENT is None:
         raise HTTPException(503, "HTTP client not initialised")
 
-    upstream = _CVE_UPSTREAM.rstrip("/") + "/" + _up.quote(q.strip())
+    # VL fulltext takes ?q=<q>&per_page=N as query params, NOT a path segment.
+    upstream = _CVE_UPSTREAM.rstrip("/") + "?q=" + _up.quote(q.strip()) + "&per_page=20"
     try:
         resp = await HTTP_CLIENT.get(upstream, timeout=15.0)
     except httpx.HTTPError as exc:
@@ -617,16 +659,15 @@ async def cve_search(q: str = Query(..., min_length=1, max_length=128)):
     except ValueError:
         raise HTTPException(502, "cve upstream returned non-JSON")
 
-    hits = []
-    if isinstance(raw, list):
-        for item in raw[:20]:
-            if not isinstance(item, dict):
-                continue
-            hits.append({
-                "id": item.get("id") or "",
-                "cvss": item.get("cvss") if isinstance(item.get("cvss"), (int, float)) else None,
-                "summary": (item.get("summary") or "").strip().split("\n", 1)[0][:300],
-            })
+    # VL shape: {"metadata":..., "data":[<CVE-RECORD>]}. Defensive: also accept
+    # legacy list-of-records from the old circl.lu API just in case.
+    records = []
+    if isinstance(raw, dict) and isinstance(raw.get("data"), list):
+        records = raw["data"]
+    elif isinstance(raw, list):
+        records = raw
+
+    hits = [_vl_record_to_hit(it) for it in records[:20] if isinstance(it, dict)]
     payload = {"q": q.strip(), "hits": hits}
     _cve_cache[qlow] = (now, payload)
     return payload

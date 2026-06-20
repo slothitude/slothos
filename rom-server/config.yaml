@@ -33,4 +33,5 @@ sunshine:
 shodan:
   secret_file: "/home/aaron/.config/slothos-roms/shodan.secret"
 cve:
-  upstream_url: "https://cve.circl.lu/api/search"
+  # Vulnerability-Lookup API (cve.circl.lu/api/search was retired 2026-06-20).
+  upstream_url: "https://vulnerability.circl.lu/api/vulnerability/fulltext"

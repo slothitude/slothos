@@ -67,8 +67,8 @@ These four run locally and never need internet. Use `oui_lookup` to enrich
 
 Internet-dependent (route via phone SPP relay first, Lappy LAN fallback):
 
-- **cve_lookup(query)** — CVE search (uses cve.circl.lu via proxy). Returns
-  CVE-IDs + CVSS scores.
+- **cve_lookup(query)** — CVE search (uses Vulnerability-Lookup at
+  vulnerability.circl.lu via proxy). Returns CVE-IDs + CVSS scores.
 - **shodan_query(target)** — public-IP recon (uses Shodan API via Lappy
   proxy; API key never on device).
 
