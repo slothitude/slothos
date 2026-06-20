@@ -1,0 +1,19 @@
+# SlothOS EmulatorJS ROM scanner (one-shot at boot).
+# Walks /mnt/sdcard/ROMs/ and generates index.html + per-ROM play pages.
+# Also re-triggered by cron every 5 minutes so newly-added ROMs show up
+# without needing a server endpoint.
+#
+# Runs before slothos-emujs-server so index.html is present on first request.
+
+[Unit]
+Description=SlothOS EmulatorJS ROM scanner (boot one-shot)
+After=local-fs.target
+Before=slothos-emujs-server.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/slothos/emujs-server/scan-roms.sh
+RemainAfterExit=yes
+
+[Install]
+WantedBy=multi-user.target

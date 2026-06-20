@@ -1,0 +1,22 @@
+# SlothOS on-device EmulatorJS HTTP server.
+# Serves the EmulatorJS bundle + ROM catalog from local SD card so any
+# phone/laptop on the AP can play games at mobile-class CPU speed.
+#
+# Port 80 (no HTTPS in v1 — AP is an isolated island, no router/internet).
+# Working directory is the document root.
+
+[Unit]
+Description=SlothOS on-device EmulatorJS server (busybox httpd)
+After=slothos-ap.service slothos-emujs-scan.service
+Wants=slothos-ap.service
+Requires=slothos-emujs-scan.service
+
+[Service]
+Type=simple
+WorkingDirectory=/usr/local/slothos/emujs-server
+ExecStart=/bin/busybox httpd -f -p 80 -h /usr/local/slothos/emujs-server/ -c httpd.conf
+Restart=on-failure
+RestartSec=3
+
+[Install]
+WantedBy=multi-user.target

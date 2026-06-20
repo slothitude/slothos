@@ -1,0 +1,24 @@
+# SlothOS WiFi AP service.
+# Brings wlan0 up at the static AP IP and runs hostapd.
+# Wants dnsmasq (separate unit) so clients get DHCP + slothos.local.
+#
+# Install:
+#   scp build/emujs-ap/slothos-ap.service root@<device>:/etc/systemd/system/
+#   ssh root@<device> "systemctl daemon-reload && systemctl enable --now slothos-ap"
+
+[Unit]
+Description=SlothOS WiFi Access Point (hostapd)
+After=network-online.target
+Wants=network-online.target dnsmasq.service
+
+[Service]
+Type=simple
+ExecStartPre=/sbin/ip link set wlan0 up
+ExecStartPre=/sbin/ip addr flush dev wlan0
+ExecStartPre=/sbin/ip addr add 192.168.4.1/24 dev wlan0
+ExecStart=/usr/sbin/hostapd /etc/hostapd/hostapd.conf
+Restart=on-failure
+RestartSec=3
+
+[Install]
+WantedBy=multi-user.target
