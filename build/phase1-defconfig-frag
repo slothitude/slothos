@@ -1,0 +1,40 @@
+# SlothOS Phase 1 — Linux kernel config fragment
+#
+# Applied on top of the arm64 defconfig via:
+#   make ARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu- defconfig
+#   ./scripts/kconfig/merge_config.sh -m .config \
+#       ../slothos/build/phase1-defconfig-frag
+#   make ARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu- olddefconfig
+#
+# Goal: boot mainline kernel on RG35XX H (Allwinner H700, an H616 variant)
+# to a Debian arm64 rootfs on ext4 over MMC, with NO initramfs.
+# Display panel, gamepad, WiFi, Bluetooth are out of scope here —
+# they get their own fragments in Phase 2+.
+
+# --- Rootfs storage: built-in so no initramfs is needed ---
+CONFIG_EXT4_FS=y
+CONFIG_MMC=y
+CONFIG_MMC_SUNXI=y
+CONFIG_DEVTMPFS=y
+CONFIG_DEVTMPFS_MOUNT=y
+
+# --- Serial console (ttyS0 on H700) ---
+CONFIG_SERIAL_8250=y
+CONFIG_SERIAL_8250_CONSOLE=y
+CONFIG_SERIAL_8250_DW=y
+
+# --- sunxi platform (defconfig usually has these; pinned for safety) ---
+CONFIG_ARCH_SUNXI=y
+CONFIG_PINCTRL=y
+CONFIG_PINCTRL_SUN50I_H616=y
+
+# --- userspace basics Debian/systemd expect ---
+CONFIG_TMPFS=y
+CONFIG_FHANDLE=y
+CONFIG_CGROUPS=y
+CONFIG_INOTIFY_USER=y
+CONFIG_SIGNALFD=y
+CONFIG_TIMERFD=y
+CONFIG_EPOLL=y
+CONFIG_PROC_FS=y
+CONFIG_SYSFS=y

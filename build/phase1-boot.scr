@@ -1,0 +1,16 @@
+# SlothOS Phase 1 — U-Boot boot script source
+#
+# Compile to boot.scr.uimg before flashing:
+#   mkimage -C none -A arm64 -T script -d phase1-boot.scr boot.scr.uimg
+#
+# Layout on the card:
+#   p1 (FAT32, 256 MB, /boot):  /Image  /sun50i-h700-anbernic-rg35xx-h.dtb  /boot.scr.uimg
+#   p2 (ext4,   /):             Debian arm64 rootfs
+#
+# mmc 0:1 = first partition of the first mmc (the internal SD slot, TF1).
+# U-Boot's ${kernel_addr_r} / ${fdt_addr_r} are set by the board config.
+
+setenv bootargs console=ttyS0,115200 earlycon root=/dev/mmcblk0p2 rootwait rw init=/sbin/init
+load mmc 0:1 ${kernel_addr_r} /Image
+load mmc 0:1 ${fdt_addr_r}  /sun50i-h700-anbernic-rg35xx-h.dtb
+booti ${kernel_addr_r} - ${fdt_addr_r}

@@ -6,3 +6,10 @@ __pycache__/
 
 # Scratch / debug output
 /data/
+
+# Phase 1 standalone OS build artifacts (live on Lappy, not in repo)
+# Big binaries from U-Boot / kernel / rootfs builds.
+/build/scratch/
+/slothos-build/
+*.img
+*.img.gz
