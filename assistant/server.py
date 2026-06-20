@@ -255,6 +255,53 @@ def main() -> int:
         agent, host=cfg.get("host", "127.0.0.1"), port=int(cfg.get("port", 8446))
     )
 
+    # Telegram bot — optional. Thread lives inside the daemon process and
+    # submits jobs via DAEMON.submit, sharing the agent loop + state with
+    # the HTTP API. No token = disabled.
+    tg_token = str(cfg.get("telegram_bot_token", "") or "").strip()
+    if not tg_token:
+        secret = str(cfg.get("telegram_secret_file", "") or "").strip()
+        if secret:
+            try:
+                with open(secret) as f:
+                    tg_token = f.read().strip()
+            except OSError:
+                tg_token = ""
+    if tg_token:
+        # Configure the send_telegram tool with the same token + notify chat.
+        notify_id = int(cfg.get("telegram_notify_chat_id", 0) or 0)
+        tools.configure_telegram(tg_token, notify_id)
+
+        allowed = set()
+        for id_str in str(cfg.get("telegram_allowed_chat_ids", "")).split(","):
+            id_str = id_str.strip()
+            if id_str:
+                try:
+                    allowed.add(int(id_str))
+                except ValueError:
+                    pass
+        try:
+            from telegram_bot import TelegramBot
+        except ImportError as e:
+            print("[server] telegram_bot import failed: %s" % e)
+            tg_token = ""
+
+        if tg_token:
+            bot = TelegramBot(
+                token=tg_token,
+                allowed_chat_ids=allowed,
+                daemon=DAEMON,
+                poll_timeout=int(cfg.get("telegram_poll_timeout", 30)),
+                log_fn=log_fn,
+            )
+            bot.start()
+            print(
+                "[server] telegram bot started, allowed chats: %s, notify: %d"
+                % (allowed or "(none)", notify_id)
+            )
+    else:
+        print("[server] telegram bot disabled (no token in config)")
+
     server = ThreadingHTTPServer((DAEMON.host, DAEMON.port), Handler)
     print("[server] listening on %s:%d" % (DAEMON.host, DAEMON.port))
     try:
