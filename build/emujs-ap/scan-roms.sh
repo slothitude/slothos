@@ -27,18 +27,38 @@ mkdir -p "${PLAY_OUT}"
 # Clean stale per-system play dirs so removed ROMs don't leave dangling pages.
 rm -rf "${PLAY_OUT:?}"/*
 
-# Helper: URL-encode a filename via python3 (already on device for the assistant).
-urlencode() {
-    python3 -c 'import sys, urllib.parse; print(urllib.parse.quote(sys.argv[1], safe=""))' "$1"
-}
-
 # Helper: slugify a filename (strip extension, replace spaces) for the play page name.
 slugify() {
     local base
     base="$(basename "$1")"
     # Strip last extension, replace non [a-zA-Z0-9._-] with _
     base="${base%.*}"
-    echo "${base}" | tr -c '[:alnum:]._-' '_'
+    # printf (not echo) so the trailing newline isn't translated to '_' by tr.
+    printf '%s' "${base}" | tr -c '[:alnum:]._-' '_'
+}
+
+# Helper: render play.template.html for a single ROM.
+# Shells out to python3 — str.replace is literal, so '&' / '\' / '|' in ROM
+# titles (e.g. "Tom & Jerry") survive intact. (Bash's ${var//pat/repl} and
+# sed both treat & as the matched pattern in the replacement, which mangles
+# titles. Python sidesteps it entirely.) Also handles URL-encoding inline.
+# Writes output as UTF-8 directly (don't use stdout — on some locales it
+# defaults to ASCII and chokes on the ← in the topbar).
+render_play_page() {
+    local template="$1" title="$2" system="$3" core="$4" filename="$5" out="$6"
+    python3 -c '
+import sys, urllib.parse
+template = open(sys.argv[1], encoding="utf-8").read()
+title, system, core, filename, out_path = sys.argv[2:7]
+out = template
+out = out.replace("@@TITLE@@", title)
+out = out.replace("@@SYSTEM@@", system)
+out = out.replace("@@SYSTEM_UPPER@@", system.upper())
+out = out.replace("@@FILENAME_ENCODED@@", urllib.parse.quote(filename, safe=""))
+out = out.replace("@@EJS_CORE@@", core)
+with open(out_path, "w", encoding="utf-8") as f:
+    f.write(out)
+' "$template" "$title" "$system" "$core" "$filename" "$out"
 }
 
 # Read cores.conf line by line, skipping comments/blank lines.
@@ -83,17 +103,10 @@ for entry in "${SYSTEMS[@]}"; do
         [ -z "${rom_path}" ] && continue
         filename="$(basename "${rom_path}")"
         title="${filename%.*}"
-        filename_encoded="$(urlencode "${filename}")"
         slug="$(slugify "${filename}")"
 
         out_file="${sys_play_dir}/${slug}.html"
-        sed \
-            -e "s|@@TITLE@@|${title//|/\\|}|g" \
-            -e "s|@@SYSTEM@@|${system}|g" \
-            -e "s|@@SYSTEM_UPPER@@|${system^^}|g" \
-            -e "s|@@FILENAME_ENCODED@@|${filename_encoded}|g" \
-            -e "s|@@EJS_CORE@@|${core}|g" \
-            "${PLAY_TEMPLATE}" > "${out_file}"
+        render_play_page "${PLAY_TEMPLATE}" "${title}" "${system}" "${core}" "${filename}" "${out_file}"
     done < <(find "${sys_roms_dir}" -maxdepth 1 -type f \( "${find_args[@]}" \) | sort)
 done
 
